@@ -12,6 +12,7 @@
 #include <boost/variant.hpp>
 #include <udho/url/router.h>
 #include <udho/net/listener.h>
+#include <udho/net/supervisor.h>
 #include <udho/net/protocols/protocols.h>
 #include <udho/net/common.h>
 #include <udho/manifold/fabric.h>
@@ -105,7 +106,9 @@ TEST_CASE("Accessing assets through router via HTTP requests", "[router][asset]"
     lua.bind(udho::view::data::type<std::decay_t<decltype(runtime)>::portal_type>{});
     lua.bind(udho::view::data::type<std::decay_t<decltype(runtime)>::context_type>{});
 
-    auto listener  = udho::net::plain_listener(io, runtime, {boost::asio::ip::tcp::v4(), 9000});
+    udho::www::http::channel channel({boost::asio::ip::tcp::v4(), 9000});
+    auto supervisor = udho::net::supervisor(io, channel, runtime);
+    auto listener   = udho::net::listener(supervisor);
 
     listener.start([](boost::system::error_code error) {
         if(error) {

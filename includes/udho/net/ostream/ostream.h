@@ -19,11 +19,14 @@
 #include <boost/iostreams/device/mapped_file.hpp>
 #include <udho/logging/macros.h>
 #include <udho/exceptions/exceptions.h>
+#include <udho/net/connection.h>
+#include <udho/net/transport.h>
+#include <udho/net/channel.h>
 
 namespace udho{
 namespace net{
 
-template <typename StreamT>
+template <typename ConnectionT>
 struct basic_ostream_timeout {
     inline static constexpr auto value = std::chrono::minutes{1};
 };
@@ -58,6 +61,7 @@ private:
     void (*_write_mapped_file)(void*, boost::iostreams::mapped_file_source&&) = nullptr;
     void (*_disable_buffering)(void*) = nullptr;
     void (*_finish)(void*) = nullptr;
+    void (*_detach)(void*) = nullptr;
     void (*_status)(void*, boost::beast::http::status) = nullptr;
     encoding_type (*_get_encoding)(const void*) = nullptr;
     void (*_set_encoding)(void*, encoding_type) = nullptr;
@@ -76,6 +80,7 @@ private:
      * @param db Buffering-control function.
      * @param status Response-status setter.
      * @param fn Response-finishing function.
+     * @param detach Full-duplex detachment function.
      */
     ostream_view(
         void* self,
@@ -87,6 +92,7 @@ private:
         void (*db)(void*),
         void (*status)(void*, boost::beast::http::status),
         void (*fn)(void*),
+        void (*detach)(void*),
         encoding_type (*ge)(const void*),
         void (*se)(void*, encoding_type),
         compression_type (*gc)(const void*),
@@ -100,8 +106,9 @@ private:
         , _write_raw(wr)
         , _write_mapped_file(wmf)
         , _disable_buffering(db)
-        , _status(status)
         , _finish(fn)
+        , _detach(detach)
+        , _status(status)
         , _get_encoding(ge)
         , _set_encoding(se)
         , _get_compression(gc)
@@ -112,28 +119,29 @@ private:
 public:
     /**
      * @brief Create a type-erased view of a compatible output stream.
-     * @tparam OstreamT Concrete stream type providing the operations exposed by ostream_view.
+     * @tparam OConnectionT Concrete stream type providing the operations exposed by ostream_view.
      * @param ostream Stream instance to expose through the view.
      * @return A non-owning view bound to @p ostream.
      * @note @p ostream must outlive the returned view and its pending operations.
      */
-    template <typename OstreamT>
-    static ostream_view bind(OstreamT& ostream) {
+    template <typename OConnectionT>
+    static ostream_view bind(OConnectionT& ostream) {
         return {
             &ostream,
-            [](void* s, const boost::beast::http::field& field, udho::utils::string_view value){ static_cast<OstreamT*>(s)->set(field, value); },
-            [](void* s, std::string&& x){ static_cast<OstreamT*>(s)->write(std::move(x)); },
-            [](void* s, udho::utils::string_view x){ static_cast<OstreamT*>(s)->write(x); },
-            [](void* s, const char* p, std::size_t n, bool c){ static_cast<OstreamT*>(s)->write(p, n, c); },
-            [](void* s, boost::iostreams::mapped_file_source&& file){ static_cast<OstreamT*>(s)->write(std::move(file)); },
-            [](void* s){ static_cast<OstreamT*>(s)->disable_buffering(); },
-            [](void* s, boost::beast::http::status t){ static_cast<OstreamT*>(s)->status(t); },
-            [](void* s){ static_cast<OstreamT*>(s)->finish(); },
-            [](const void* s){ return static_cast<const OstreamT*>(s)->encoding(); },
-            [](void* s, encoding_type enc){ static_cast<OstreamT*>(s)->encoding(enc); },
-            [](const void* s){ return static_cast<const OstreamT*>(s)->compression(); },
-            [](void* s, compression_type cmp){ static_cast<OstreamT*>(s)->compression(cmp); },
-            [](void* s, captured_type&& captured){ static_cast<OstreamT*>(s)->exception(std::move(captured)); }
+            [](void* s, const boost::beast::http::field& field, udho::utils::string_view value){ static_cast<OConnectionT*>(s)->set(field, value); },
+            [](void* s, std::string&& x){ static_cast<OConnectionT*>(s)->write(std::move(x)); },
+            [](void* s, udho::utils::string_view x){ static_cast<OConnectionT*>(s)->write(x); },
+            [](void* s, const char* p, std::size_t n, bool c){ static_cast<OConnectionT*>(s)->write(p, n, c); },
+            [](void* s, boost::iostreams::mapped_file_source&& file){ static_cast<OConnectionT*>(s)->write(std::move(file)); },
+            [](void* s){ static_cast<OConnectionT*>(s)->disable_buffering(); },
+            [](void* s, boost::beast::http::status t){ static_cast<OConnectionT*>(s)->status(t); },
+            [](void* s){ static_cast<OConnectionT*>(s)->finish(); },
+            [](void* s){ static_cast<OConnectionT*>(s)->detach(); },
+            [](const void* s){ return static_cast<const OConnectionT*>(s)->encoding(); },
+            [](void* s, encoding_type enc){ static_cast<OConnectionT*>(s)->encoding(enc); },
+            [](const void* s){ return static_cast<const OConnectionT*>(s)->compression(); },
+            [](void* s, compression_type cmp){ static_cast<OConnectionT*>(s)->compression(cmp); },
+            [](void* s, captured_type&& captured){ static_cast<OConnectionT*>(s)->exception(std::move(captured)); }
         };
     }
 
@@ -200,6 +208,9 @@ public:
 
     /// @brief Finish the response after all accepted body data has been written.
     void finish()                             { _finish(_self); }
+
+    /// @brief Finish the response and prepare its underlying stream for full-duplex migration.
+    void detach()                             { _detach(_self); }
 
     /**
      * @brief Set the HTTP response status on the bound stream.
@@ -305,7 +316,7 @@ enum class ostream_states {
  * - Buffered mode: completion is delivered from buffered completion callback after finish()
  * - Queued mode: completion is delivered from queued completion callback after queued finish()
  *
- * @tparam StreamT A Boost.Asio AsyncWriteStream.
+ * @tparam ConnectionT A Boost.Asio AsyncWriteStream.
  *
  * ### Thread safety
  *
@@ -315,17 +326,18 @@ enum class ostream_states {
  * ## State transition
  * @dotfile ostream_fsm.dot
  */
-template <typename StreamT>
+template <typename ConnectionT>
 struct basic_ostream{
-    using stream_type               = StreamT;
-    using ostream_type              = basic_ostream<StreamT>;
+    using connection_type           = ConnectionT;
+    using ostream_type              = basic_ostream<ConnectionT>;
+    using stream_type               = typename connection_type::stream_type;
     using executor_type             = typename stream_type::executor_type;
     using strand_type               = boost::asio::strand<executor_type>;
     using encoding_type             = udho::net::types::transfer_encoding;
-    using header_writer_type        = detail::basic_header_writer<StreamT>;
-    using buffered_stream_type      = detail::basic_buffered_ostream<StreamT>;
-    using queued_stream_type        = detail::basic_queued_ostream<StreamT>;
-    using completion_callback_type  = std::function<void (boost::system::error_code, std::size_t)>;
+    using header_writer_type        = detail::basic_header_writer<connection_type>;
+    using buffered_stream_type      = detail::basic_buffered_ostream<connection_type>;
+    using queued_stream_type        = detail::basic_queued_ostream<connection_type>;
+    using completion_callback_type  = std::function<void (boost::system::error_code, std::size_t, bool)>;
     using exception_callback_type   = std::function<void (ostream_type&)>;
     using response_headers_type     = boost::beast::http::header<false, boost::beast::http::fields>;
     using response_type             = boost::beast::http::response<boost::beast::http::empty_body>;
@@ -333,6 +345,11 @@ struct basic_ostream{
     using opt_traced_exception_type = std::optional<traced_exception_type>;
     using timer_type                = boost::asio::steady_timer;
     using time_point_type           = typename timer_type::time_point;
+
+    enum class duplex {
+        half,
+        full
+    };
 
     /**
      * @brief Construct composite ostream.
@@ -345,7 +362,7 @@ struct basic_ostream{
      *       write exception and related information to the ostream and call finish() function.
      * @note The queued stream starts paused, it is resumed only after switching away from buffering; if never resumed then uses buffered stream only
      */
-    basic_ostream(stream_type& stream, completion_callback_type&& callback, exception_callback_type&& ex_callback)
+    basic_ostream(connection_type& stream, completion_callback_type&& callback, exception_callback_type&& ex_callback)
         : _stream(stream), _strand(stream.get_executor()), _timer(_strand), _prepared(false), _wait_outstanding(false), _state(ostream_states::buffered), _header_sealed(false), _buffering(true), _finishing(false)
         , _header_stream(stream, _strand, _response, std::bind(&ostream_type::on_header_completion, this, std::placeholders::_1, std::placeholders::_2))
         , _queued_stream(stream, _strand, _encoding, std::bind(&ostream_type::on_queued_completion,   this, std::placeholders::_1, std::placeholders::_2))
@@ -353,7 +370,7 @@ struct basic_ostream{
                            std::bind(&ostream_type::on_buffered_flush,      this, std::placeholders::_1, std::placeholders::_2),
                            std::bind(&ostream_type::on_buffered_completion, this, std::placeholders::_1, std::placeholders::_2)
                         )
-        , _headers_sent(false), _bytes_written(0), _completion(std::move(callback)), _capex_handler(std::move(ex_callback)), _completion_status{{}, 0}
+        , _headers_sent(false), _bytes_written(0), _completion(std::move(callback)), _capex_handler(std::move(ex_callback)), _completion_status{{}, 0}, _duplex(duplex::half)
     {
         _queued_stream.pause();
     }
@@ -479,7 +496,7 @@ public:
     /// @brief Write an ostreamable value to the active output stream.
     template <typename T, std::enable_if_t<std::is_move_constructible_v<std::decay_t<T>> && udho::utils::traits::is_ostreamable_v<std::decay_t<T>> && !udho::utils::traits::is_string<std::decay_t<T>>::value, bool> = true>
     void write(T&& value) {
-        boost::asio::post(_strand, [this, value = std::forward<T>(value)](){
+        boost::asio::post(_strand, [this, value = std::forward<T>(value)]() mutable {
             if(_finishing) return;
             if(_capex.has_value()) return;
             _extend();
@@ -493,7 +510,7 @@ public:
 
     /// @brief Write owned string to the active output stream.
     void write(std::string&& str) {
-        boost::asio::post(_strand, [this, str = std::move(str)](){
+        boost::asio::post(_strand, [this, str = std::move(str)]() mutable {
             if(_finishing) return;
             if(_capex.has_value()) return;
             _extend();
@@ -587,7 +604,7 @@ public:
      * @param str Owned error-page content to write.
      */
     void _write(std::string&& str) {
-        boost::asio::post(_strand, [this, str = std::move(str)](){
+        boost::asio::post(_strand, [this, str = std::move(str)]() mutable {
             if(_finishing) return;
             _extend();
             if(_buffering) {
@@ -686,11 +703,13 @@ public:
      *     - on_buffered_completion => user completion callback (buffering case)
      * - If queued: queued.finish() which eventually completes (and chunked terminal if needed)
      */
-    void finish() {
+    void finish(bool migrate = false) {
         _header_sealed = true;
-        boost::asio::post(_strand, [this](){
+        boost::asio::post(_strand, [this, migrate](){
             assert(_prepared);
-
+            if(migrate) {
+                _duplex = duplex::full;
+            }
             _finishing = true;
 
             stop();
@@ -714,6 +733,14 @@ public:
         });
     }
 
+    /**
+     * @brief detach the underlying stream from the ostream and prepare for migration of full duplex iostream
+     *
+     */
+    void detach() {
+        finish(true);
+    }
+
 private:
 
     /**
@@ -730,10 +757,12 @@ private:
 
         assert(_buffering);
 
-        if(!chunked) {
-            _response.set(boost::beast::http::field::content_length, std::to_string(_buffered_stream.size()));
-        } else {
-            _response.set(boost::beast::http::field::transfer_encoding, "chunked");
+        if(_duplex == duplex::half) {
+            if(!chunked) {
+                _response.set(boost::beast::http::field::content_length, std::to_string(_buffered_stream.size()));
+            } else {
+                _response.set(boost::beast::http::field::transfer_encoding, "chunked");
+            }
         }
 
         _header_stream.flush();
@@ -838,6 +867,12 @@ private:
 
     /// @brief Buffered completion handler (after finish if needed).
     void on_buffered_completion(boost::system::error_code ec, std::size_t bytes_written) {
+        if(_duplex == duplex::full && bytes_written > 0) {
+            UDHO_LOG_ERROR("udho::net::ostream", "Full-duplex migration rejected after buffered HTTP body output", udho::logging::params::socket_id(udho::utils::misc::native_handle(_stream)), udho::logging::params::bytes_sent(bytes_written));
+            on_error(boost::system::errc::make_error_code(boost::system::errc::protocol_error));
+            return;
+        }
+
         _bytes_written += bytes_written;
         // std::cout << "on_buffered_completion" << std::endl;
         if(ec) on_error(ec);
@@ -853,6 +888,12 @@ private:
 
     /// @brief Queued completion handler (called after queued.finish drains and terminal sent if needed).
     void on_queued_completion(boost::system::error_code ec, std::size_t bytes_written) {
+        if(_duplex == duplex::full && bytes_written > 0) {
+            UDHO_LOG_ERROR("udho::net::ostream", "Full-duplex migration rejected after queued HTTP output", udho::logging::params::socket_id(udho::utils::misc::native_handle(_stream)), udho::logging::params::bytes_sent(bytes_written));
+            on_error(boost::system::errc::make_error_code(boost::system::errc::protocol_error));
+            return;
+        }
+
         // std::cout << "states::queued_finishing" << std::endl;
         _state = ostream_states::queued_finishing;
         _bytes_written += bytes_written;
@@ -1029,11 +1070,12 @@ private:
             std::size_t bytes_written    = _completion_status.second;
             _completion_status           = std::make_pair(boost::system::error_code{}, 0);
 
-            _completion(ec, bytes_written);
+            _completion(ec, bytes_written, _duplex == duplex::full);
         }
     }
 private:
-    stream_type&                 _stream;
+    connection_type&                 _stream;
+    duplex                       _duplex;
     strand_type                  _strand;
     response_type                _response;
     encoding_type                _encoding;
@@ -1042,7 +1084,7 @@ private:
     bool                         _prepared;
     time_point_type              _expiry_time;
     bool                         _wait_outstanding;
-    inline static constexpr auto idle_time_duration = basic_ostream_timeout<stream_type>::value;
+    inline static constexpr auto idle_time_duration = basic_ostream_timeout<connection_type>::value;
 private:
     header_writer_type           _header_stream;
     queued_stream_type           _queued_stream;
@@ -1064,11 +1106,14 @@ private:
     exception_callback_type      _capex_handler;
 };
 
-/// @brief HTTP response output stream backed by the project's TCP socket type.
-using tcp_ostream  = basic_ostream<udho::net::types::socket>;
+namespace ostreams{
 
-/// @brief HTTP response output stream backed by a Boost.Beast test stream.
-using test_ostream = basic_ostream<boost::beast::test::stream>;
+using http    = basic_ostream<connections::http>;
+using https   = basic_ostream<connections::https>;
+using local   = basic_ostream<connections::local>;
+using testing = basic_ostream<connections::testing>;
+
+}
 
 /** @} */
 

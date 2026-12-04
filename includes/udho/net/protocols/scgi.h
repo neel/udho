@@ -487,19 +487,19 @@ struct fields{
  *  @{
  */
 
-template <typename StreamT>
-struct scgi_reader2: public std::enable_shared_from_this<scgi_reader2<StreamT>>{
-    using stream_type      = StreamT;
+template <typename ConnectionT>
+struct scgi_reader2: public std::enable_shared_from_this<scgi_reader2<ConnectionT>>{
+    using connection_type  = ConnectionT;
     using timer_type       = boost::asio::steady_timer;
     using time_unit        = std::chrono::seconds;
 
-    inline explicit scgi_reader2(stream_type& stream, std::size_t wait_til = 2): _stream(stream), _timer(stream.get_executor()), _wait_til(wait_til) { }
+    inline explicit scgi_reader2(connection_type& connection, std::size_t wait_til = 2): _connection(connection), _timer(connection.get_executor()), _wait_til(wait_til) { }
 
     template <typename Handler>
     void start(Handler&& handler, std::size_t seconds, std::uint32_t /*max_bytes*/) {
         auto self = this->shared_from_this();
         boost::asio::async_read_until(
-            _stream, _buffer, ":",
+            _connection, _buffer, ":",
             [this, self, handler = std::move(handler)] (std::error_code ec, std::size_t bytes_transferred) mutable {
                 _timer.cancel();
                 if (ec) {
@@ -512,12 +512,12 @@ struct scgi_reader2: public std::enable_shared_from_this<scgi_reader2<StreamT>>{
         _timer.expires_after(_wait_til);
         _timer.async_wait([self](const std::error_code& error){
             if (!error) {
-                self->_stream.close();
+                self->_connection.abort();
             }
         });
     }
 
-    stream_type& stream() { return _stream; }
+    connection_type& connection() { return _connection; }
 
 private:
     template <typename Handler>
@@ -549,7 +549,7 @@ private:
             } else {
                 std::size_t remaining = len - already;
                 boost::asio::async_read(
-                    _stream, _buffer, boost::asio::transfer_exactly(remaining),
+                    _connection, _buffer, boost::asio::transfer_exactly(remaining),
                     [self, len, handler = std::forward<Handler>(handler)] (std::error_code ec, std::size_t bytes_transferred) mutable {
                         self->_timer.cancel();
                         if (ec) {
@@ -563,7 +563,7 @@ private:
                 _timer.expires_after(_wait_til);
                 _timer.async_wait([self](const std::error_code& error){
                     if (!error) {
-                        self->_stream.close();
+                        self->_connection.abort();
                     }
                 });
             }
@@ -592,7 +592,7 @@ private:
             handler(std::move(_request), std::error_code{}, length+1);
         } else {
             boost::asio::async_read(
-                _stream, _buffer, boost::asio::transfer_exactly(1),
+                _connection, _buffer, boost::asio::transfer_exactly(1),
                 [this, self, handler = std::move(handler), length] (std::error_code ec, std::size_t bytes_transferred) mutable {
                     _timer.cancel();
                     if (ec) {
@@ -617,7 +617,7 @@ private:
             _timer.expires_after(_wait_til);
             _timer.async_wait([self](const std::error_code& error){
                 if (!error) {
-                    self->_stream.close();
+                    self->_connection.abort();
                 }
             });
         }
@@ -683,7 +683,7 @@ private:
 private:
     udho::net::types::headers::request  _request;
     boost::asio::streambuf              _buffer;
-    stream_type&                        _stream;
+    connection_type&                    _connection;
     std::string                         _data;
     timer_type                          _timer;
     time_unit                           _wait_til;

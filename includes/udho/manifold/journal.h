@@ -5,6 +5,7 @@
 #include <optional>
 #include <stdexcept>
 #include <type_traits>
+#include <utility>
 #include <udho/manifold/features.h>
 #include <udho/manifold/fwd.h>
 #include <udho/manifold/traits.h>
@@ -12,6 +13,37 @@
 
 namespace udho {
 namespace manifold {
+
+namespace detail {
+
+/**
+ * @brief Selects recursive journal construction without running move fixups.
+ *
+ * A public journal move first uses this tag to move every recursive base. Once
+ * the complete destination journal exists, the public move constructor applies
+ * all facet-specific fixups exactly once.
+ */
+struct journal_raw_move_t {
+    explicit constexpr journal_raw_move_t() = default;
+};
+
+/**
+ * @brief Extension point for results that require repair after a journal move.
+ *
+ * Most result types own their state and need no work after being moved. A
+ * specialization may reconstruct a result whose value refers to other entries
+ * in the same journal.
+ */
+template <typename FacetT>
+struct move_fixup {
+    template <typename JournalT>
+    static void apply(JournalT&) noexcept {}
+};
+
+template <typename... Facets>
+void fixup_moved_journal(journal<Facets...>& self);
+
+}
 
 /**
  * @ingroup DoxyG_manifold
@@ -50,7 +82,7 @@ namespace manifold {
  * result.value();  // throws std::runtime_error
  * @endcode
  *
- * @warning Result types must be move-constructible and move-assignable
+ * @warning Result types must be move-constructible
  *
  * @see journal
  */
@@ -216,19 +248,6 @@ struct result_container{
 
     result_container() = default;                           ///< Default constructor
 
-    /**
-     * @brief Construct from another journal (move semantics)
-     *
-     * Moves the result from another journal's container of the same facet type.
-     *
-     * @tparam OtherHeadT First facet type of source journal
-     * @tparam OtherTailT Remaining facet types of source journal
-     * @param other Source journal to move from
-     */
-    template <typename OtherHeadT, typename... OtherTail>
-    inline explicit result_container(journal<OtherHeadT, OtherTail...>&& other): _result(std::move(other.template get<FacetT>())) {}
-
-
     /// @{
     /**
      * @brief Get result wrapper for a specific facet type
@@ -303,8 +322,25 @@ struct journal<FacetT, Rest...>: private detail::result_container<FacetT>, priva
     using component_type = FacetT;
     using feature_type   = typename udho::manifold::facet_traits<FacetT>::feature_type;
     using container_type = detail::result_container<FacetT>;
+    using tail_type      = journal<Rest...>;
 
-    using container_type::container_type;
+    journal() = default;
+    journal(const journal&) = delete;
+    journal& operator=(const journal&) = delete;
+
+    /**
+     * @brief Move-constructs the complete journal and repairs internal links.
+     *
+     * Recursive bases are moved through the private raw-move constructor so
+     * that only this outermost public constructor applies fixups.
+     */
+    journal(journal&& other): journal(detail::journal_raw_move_t{}, std::move(other)) {
+        detail::fixup_moved_journal(*this);
+    }
+
+    // Reference-bearing results require a separate two-phase assignment
+    // algorithm. Keep assignment unavailable rather than permitting stale links.
+    journal& operator=(journal&&) = delete;
 
     /// @{
     template <typename FacetQ, std::enable_if_t<!container_type::skipped && std::is_same_v<FacetQ, FacetT>, bool> = true>
@@ -419,6 +455,17 @@ struct journal<FacetT, Rest...>: private detail::result_container<FacetT>, priva
     }
 
 private:
+    template <typename...>
+    friend struct journal;
+
+    journal(detail::journal_raw_move_t, journal&& other)
+        : container_type(std::move(other))
+        , tail_type(
+              detail::journal_raw_move_t{},
+              std::move(other)
+	  )
+    {}
+
     journal<Rest...>& tail() { return *this; }
     const journal<Rest...>& tail() const { return *this; }
 };
@@ -429,7 +476,16 @@ struct journal<FacetT> : private detail::result_container<FacetT>{
     using feature_type   = typename udho::manifold::facet_traits<FacetT>::feature_type;
     using container_type = detail::result_container<FacetT>;
 
-    using container_type::container_type;
+    journal() = default;
+    journal(const journal&) = delete;
+    journal& operator=(const journal&) = delete;
+
+    journal(journal&& other): journal(detail::journal_raw_move_t{}, std::move(other)) {
+        detail::fixup_moved_journal(*this);
+    }
+
+    journal& operator=(journal&&) = delete;
+
     using container_type::get;
     using container_type::at;
     using container_type::count;
@@ -441,7 +497,47 @@ struct journal<FacetT> : private detail::result_container<FacetT>{
     template <typename FacetQ, std::enable_if_t<!container_type::skipped && std::is_same_v<FacetQ, FacetT>, bool> = true>
     const auto& get_wrapper() const { return static_cast<const container_type&>(*this); }
 
+private:
+    template <typename...>
+    friend struct journal;
+
+    journal(detail::journal_raw_move_t, journal&& other): container_type(std::move(other)) {}
 };
+
+/**
+ * @brief Empty journal terminator.
+ */
+template <>
+struct journal<> {
+    journal() = default;
+    journal(const journal&) = delete;
+    journal& operator=(const journal&) = delete;
+    journal(journal&&) = default;
+    journal& operator=(journal&&) = delete;
+
+    template <typename FeatureT>
+    static constexpr int count() { return 0; }
+
+    void clear() noexcept {}
+};
+
+namespace detail {
+
+template <typename JournalT>
+void run_move_fixups(JournalT&) {}
+
+template <typename JournalT, typename FacetT, typename... Rest>
+void run_move_fixups(JournalT& journal) {
+    move_fixup<FacetT>::template apply<JournalT>(journal);
+    run_move_fixups<JournalT, Rest...>(journal);
+}
+
+template <typename... Facets>
+void fixup_moved_journal(journal<Facets...>& self) {
+    run_move_fixups<journal<Facets...>, Facets...>(self);
+}
+
+}
 
 #else
 

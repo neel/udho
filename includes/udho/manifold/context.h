@@ -311,6 +311,10 @@ public:
         _ostream.finish();
     }
 
+    inline void detach() {
+        _ostream.detach();
+    }
+
     /**
      * @brief Captures an already propagated exception in the output stream.
      *

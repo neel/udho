@@ -26,13 +26,13 @@ namespace manifold{
  * @tparam LabelT The pipeline label type
  * @tparam Stage The stage index from which the transition occurs
  */
-template <typename LabelT, typename StreamT, std::size_t Stage>
+template <typename LabelT, typename ChannelT, std::size_t Stage>
 struct default_transition{
     using label_type        = LabelT;
-    using stream_type       = StreamT;
+    using channel_type      = ChannelT;
     using sketch_type       = sketch<label_type>;
-    using runtime_type      = basic_runtime<label_type, StreamT>;
-    using flow_type         = udho::manifold::basic_flow<LabelT, StreamT>;
+    using runtime_type      = basic_runtime<label_type, ChannelT>;
+    using flow_type         = udho::manifold::basic_flow<LabelT, ChannelT>;
     using pipeline_type     = typename runtime_type::template pipeline_at<Stage>;
     using configs_type      = typename runtime_type::configs_type;
 
@@ -63,13 +63,13 @@ struct default_transition{
  * @tparam LabelT The pipeline label type
  * @tparam Stage The stage index from which the transition occurs
  */
-template <typename LabelT, typename StreamT, std::size_t Stage>
+template <typename LabelT, typename ChannelT, std::size_t Stage>
 struct transition{
     using label_type        = LabelT;
-    using stream_type       = StreamT;
+    using channel_type      = ChannelT;
     using sketch_type       = sketch<label_type>;
-    using runtime_type      = basic_runtime<label_type, stream_type>;
-    using flow_type         = udho::manifold::basic_flow<LabelT, StreamT>;
+    using runtime_type      = basic_runtime<label_type, channel_type>;
+    using flow_type         = udho::manifold::basic_flow<LabelT, ChannelT>;
     using pipeline_type     = typename runtime_type::template pipeline_at<Stage>;
     using configs_type      = typename runtime_type::configs_type;
 
@@ -86,7 +86,7 @@ struct transition{
      */
     template <typename... Args>
     static void apply(flow_type& flow, pipeline_type& p, configs_type& config, Args&&... args) {
-        udho::manifold::default_transition<LabelT, StreamT, Stage>::apply(flow, p, config, std::forward<Args>(args)...);
+        udho::manifold::default_transition<LabelT, ChannelT, Stage>::apply(flow, p, config, std::forward<Args>(args)...);
     }
 };
 
@@ -102,13 +102,13 @@ namespace detail {
  * @tparam Count Total number of pipeline stages
  * @tparam Stage Current stage index
  */
-template <typename LabelT, typename StreamT, std::size_t Count, std::size_t Stage>
-struct transitioner: public detail::transitioner<LabelT, StreamT, Count, Stage+1>/*, private udho::manifold::patch<LabelT, Stage>*/{
+template <typename LabelT, typename ChannelT, std::size_t Count, std::size_t Stage>
+struct transitioner: public detail::transitioner<LabelT, ChannelT, Count, Stage+1>/*, private udho::manifold::patch<LabelT, Stage>*/{
     using label_type        = LabelT;
-    using stream_type       = StreamT;
+    using channel_type       = ChannelT;
     using sketch_type       = sketch<label_type>;
-    using runtime_type      = basic_runtime<label_type, stream_type>;
-    using flow_type         = udho::manifold::basic_flow<label_type, stream_type>;
+    using runtime_type      = basic_runtime<label_type, channel_type>;
+    using flow_type         = udho::manifold::basic_flow<label_type, channel_type>;
     using pipeline_type     = typename runtime_type::template pipeline_at<Stage>;
     using configs_type      = typename runtime_type::configs_type;
 
@@ -121,12 +121,12 @@ struct transitioner: public detail::transitioner<LabelT, StreamT, Count, Stage+1
      */
     template <typename... Args>
     void apply(flow_type& flow, pipeline_type& p, configs_type& configs, Args&&... args){
-        udho::manifold::transition<LabelT, StreamT, Stage>::apply(flow, p, configs, std::forward<Args>(args)...);
+        udho::manifold::transition<LabelT, ChannelT, Stage>::apply(flow, p, configs, std::forward<Args>(args)...);
     }
 };
 
-template <typename LabelT, typename StreamT, std::size_t Count>
-struct transitioner<LabelT, StreamT, Count, Count>{};
+template <typename LabelT, typename ChannelT, std::size_t Count>
+struct transitioner<LabelT, ChannelT, Count, Count>{};
 
 }
 

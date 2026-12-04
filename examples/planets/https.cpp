@@ -34,7 +34,7 @@ int main(int argc, char** argv) {
     store.assets().base("assets");
     udho::view::resources::blobs::setup(store, "planets");
 
-    udho::www::https::transport transport(control.ipv4());
+    udho::www::https::channel transport(control.ipv4());
     boost::system::error_code error = transport.credentials(tls_cert, tls_key);
     if(error) {
         std::cerr << "Unable to load HTTPS credentials from " << tls_cert << " and " << tls_key << ": " << error.message() << std::endl;

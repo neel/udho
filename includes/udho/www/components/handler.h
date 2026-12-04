@@ -23,27 +23,27 @@ namespace components{
  * @brief Flow-scoped registry of response streams and callbacks.
  *
  * This component stores one @ref responder per flow id. The responder owns an
- * @ref ostream_type bound to the flow stream and to user-provided completion and
+ * @ref ostream_type bound to the flow connection and to user-provided completion and
  * exception callbacks.
  *
  * - responders are indexed by flow id;
  * - @ref add creates a responder the first time a flow id is seen;
  * - later calls to @ref add with the same flow id return the existing ostream
  *   instead of replacing the responder;
- * - stream-neutral completion state is borrowed from the runtime's
+ * - connection-neutral completion state is borrowed from the runtime's
  *   @ref connection component.
  *
- * @tparam StreamT Stream type associated with a flow.
+ * @tparam ConnectionT connection type associated with a flow.
  * @ingroup DoxyG_www_components
  */
-template <typename StreamT>
+template <typename ConnectionT>
 struct basic_handler{
     using features = udho::manifold::features<udho::www::feature::responder>;
     static constexpr const char* name = "handler";
     using params      = udho::manifold::params<>;
 
-    using stream_type   = StreamT;
-    using ostream_type  = udho::net::basic_ostream<stream_type>;
+    using connection_type   = ConnectionT;
+    using ostream_type  = udho::net::basic_ostream<connection_type>;
 
     /**
      * @brief Response helper associated with a single flow.
@@ -57,29 +57,29 @@ struct basic_handler{
      */
     struct responder{
         /// Callback invoked when the output operation finishes.
-        using callback_type             = std::function<void (boost::system::error_code, std::size_t)>;
-        /// Callback invoked when the output stream reports an exception path.
+        using callback_type             = std::function<void (boost::system::error_code, std::size_t, bool)>;
+        /// Callback invoked when the output connection reports an exception path.
         using exception_callback_type   = std::function<void (ostream_type&)>;
 
         /**
-         * @brief Construct a responder for a flow stream.
+         * @brief Construct a responder for a flow connection.
          *
-         * The internal output stream is initialized with internal hooks that
+         * The internal output connection is initialized with internal hooks that
          * forward completion to @ref on_finish and exception handling to
          * @ref on_exception.
          *
          * @tparam FinishCallback Completion callback type.
          * @tparam ExceptionCallback Exception callback type.
-         * @param stream Stream associated with the flow.
+         * @param connection connection associated with the flow.
          * @param callback Completion callback invoked after the wrapped ostream has been reset for possible reuse.
          * @param ex_callback Callback invoked on exception handling.
          * @warning The completion callback must not inspect state belonging to the
          *          completed response because that state has already been cleared.
          */
         template <typename FinishCallback, typename ExceptionCallback>
-        responder(udho::www::response_registry& responses, std::size_t id, stream_type& stream, FinishCallback&& callback, ExceptionCallback&& ex_callback)
-            : _responses(responses), _id(id), _ostream(stream,
-                    std::bind(&responder::on_finish, this, std::placeholders::_1, std::placeholders::_2),
+        responder(udho::www::response_registry& responses, std::size_t id, connection_type& connection, FinishCallback&& callback, ExceptionCallback&& ex_callback)
+            : _responses(responses), _id(id), _ostream(connection,
+                    std::bind(&responder::on_finish, this, std::placeholders::_1, std::placeholders::_2, std::placeholders::_3),
                     std::bind(&responder::on_exception, this, std::placeholders::_1)
                 )
             , _callback(callback_type{std::move(callback)}), _ex_callback(exception_callback_type{std::move(ex_callback)})
@@ -88,8 +88,8 @@ struct basic_handler{
         responder(responder&&) = delete;
 
         /**
-         * @brief Access the output stream associated with this responder.
-         * @return Reference to the wrapped output stream.
+         * @brief Access the output connection associated with this responder.
+         * @return Reference to the wrapped output connection.
          */
         ostream_type& ostream() { return _ostream; }
 
@@ -110,14 +110,14 @@ struct basic_handler{
         /**
          * @brief Internal completion hook.
          *
-         * Forwards the completion result after the wrapped output stream has been
+         * Forwards the completion result after the wrapped output connection has been
          * reset for possible reuse. No responder state is accessed after invoking
          * the callback.
          *
          * @param ec Completion status.
          * @param bytes_written Number of bytes reported as written.
          */
-        void on_finish(boost::system::error_code ec, std::size_t bytes_written) {
+        void on_finish(boost::system::error_code ec, std::size_t bytes_written, bool migrate) {
             callback_type callback;
             {
                 const std::lock_guard<std::mutex> lock(_mutex);
@@ -125,8 +125,7 @@ struct basic_handler{
             }
 
             _responses.complete(_id);
-            callback(ec, bytes_written);
-
+            callback(ec, bytes_written, migrate);
         }
 
         /**
@@ -134,7 +133,7 @@ struct basic_handler{
          *
          * Forwards exception handling to the user-provided exception callback.
          *
-         * @param ostream Output stream associated with this responder.
+         * @param ostream Output connection associated with this responder.
          */
         void on_exception(ostream_type& ostream){
             exception_callback_type callback;
@@ -157,30 +156,30 @@ struct basic_handler{
     using collection_type = std::map<std::size_t, responder>;
 
     /**
-     * @brief Construct a typed handler borrowing stream-neutral response state.
+     * @brief Construct a typed handler borrowing connection-neutral response state.
      * @param responses Registry owned by the runtime's connection component.
      */
     explicit basic_handler(udho::www::response_registry& responses): _responses(responses) {}
 
     /**
-     * @brief Get or create the responder stream for a flow.
+     * @brief Get or create the responder connection for a flow.
      *
      * If a responder already exists for the given flow id, its callbacks are
-     * refreshed and the existing output stream is returned.
+     * refreshed and the existing output connection is returned.
      *
      * Otherwise, a new responder is created for that flow id and bound to the
-     * supplied stream and callbacks.
+     * supplied connection and callbacks.
      *
      * @tparam FinishCallback Completion callback type.
      * @tparam ExceptionCallback Exception callback type.
      * @param id Flow id.
-     * @param stream Stream associated with the flow.
+     * @param connection connection associated with the flow.
      * @param callback Completion callback used when creating a new responder.
      * @param ex_callback Exception callback used when creating a new responder.
-     * @return Reference to the output stream associated with @p id.
+     * @return Reference to the output connection associated with @p id.
      */
     template <typename FinishCallback, typename ExceptionCallback>
-    ostream_type& add(std::size_t id, stream_type& stream, FinishCallback&& callback, ExceptionCallback&& ex_callback){
+    ostream_type& add(std::size_t id, connection_type& connection, FinishCallback&& callback, ExceptionCallback&& ex_callback){
         const std::lock_guard<std::mutex> lock(_mutex);
 
         auto responder_it = _responders.find(id);
@@ -193,7 +192,7 @@ struct basic_handler{
         bool success = false;
         std::tie(responder_it, success) = _responders.emplace(std::piecewise_construct,
             std::forward_as_tuple(id),
-            std::forward_as_tuple(_responses, id, stream, std::forward<FinishCallback>(callback), std::forward<ExceptionCallback>(ex_callback))
+            std::forward_as_tuple(_responses, id, connection, std::forward<FinishCallback>(callback), std::forward<ExceptionCallback>(ex_callback))
         );
         assert(success);
         assert(responder_it->first == id);
@@ -225,12 +224,12 @@ struct basic_handler{
     }
 
     /**
-     * @brief Access the output stream associated with a flow id.
+     * @brief Access the output connection associated with a flow id.
      *
      * @pre A responder for @p id must already exist.
      *
      * @param id Flow id.
-     * @return Reference to the responder output stream.
+     * @return Reference to the responder output connection.
      */
     ostream_type& ostream(std::size_t id) {
         return responder(id).ostream();
@@ -287,12 +286,12 @@ namespace manifold{
  * supplied during fabric construction and uses it to remove the corresponding
  * responder from the shared handler component during flow destruction.
  *
- * @tparam StreamT Stream type associated with the handler component.
+ * @tparam ConnectionT connection type associated with the handler component.
  * @ingroup DoxyG_www_components_facets
  */
-template <typename StreamT>
-struct facet<udho::www::components::basic_handler<StreamT>, udho::www::feature::responder>{
-    using component_type = udho::www::components::basic_handler<StreamT>;
+template <typename ConnectionT>
+struct facet<udho::www::components::basic_handler<ConnectionT>, udho::www::feature::responder>{
+    using component_type = udho::www::components::basic_handler<ConnectionT>;
     using config_type    = udho::manifold::config<component_type>;
 
     facet(component_type& component, const config_type&, std::size_t id): _component(component), _id(id) {}

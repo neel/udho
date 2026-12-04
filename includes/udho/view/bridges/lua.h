@@ -125,6 +125,11 @@ namespace udho::view::data{
             type.set_function("_call", [](const class_type& self, sol::variadic_args va) {
                 return replacement(self, va);
             });
+
+            type.set_function(sol::meta_function::to_string, [](const class_type& self) -> std::string {
+                fmt::dynamic_format_arg_store<fmt::format_context> store;
+                return fmt::vformat(self.pattern(), store);
+            });
         }
 
         private:
@@ -204,9 +209,12 @@ namespace udho::view::data{
 
     template <typename... Bridges>
     struct bind_helper_component<udho::www::components::resources<Bridges...>>{
+        using component_type = udho::www::components::resources<Bridges...>;
+        using store_type     = typename component_type::store_type;
+
         template <typename ClassT>
         static void apply(sol::usertype<ClassT>& utype) {
-            utype.set("resources", sol::property([](ClassT& portal) {
+            utype.set("resources", sol::property([](ClassT& portal) -> const store_type& {
                 return portal.resources();
             }));
             // bind_helper_bridges<Bridges...>::apply(utype);
@@ -217,7 +225,7 @@ namespace udho::view::data{
     struct bind_helper_component<udho::www::components::connection>{
         template <typename ClassT>
         static void apply(sol::usertype<ClassT>& utype) {
-            utype.set("routes", sol::property([](const ClassT& portal) {
+            utype.set("routes", sol::property([](const ClassT& portal) -> const udho::url::summary::router& {
                 return portal.routes();
             }));
         }
@@ -281,6 +289,11 @@ namespace udho::view::data{
 
         static void apply(state_type& state){
             using user_type = sol::usertype<class_type>;
+
+            {
+                udho::view::data::bridges::bind<bridges::lua> binder{state};
+                binder(udho::view::data::type<udho::url::summary::router>{});
+            }
 
             // std::cout << "udho::manifold::portal<Components...>: binding" << std::endl;
             namespace p = udho::logging::params;

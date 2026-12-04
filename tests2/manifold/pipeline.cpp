@@ -21,6 +21,7 @@
 #include <udho/manifold/runtime.h>
 #include <udho/manifold/flow.h>
 #include <udho/manifold/terminal.h>
+#include <udho/net/connection.h>
 #include <udho/utils/string_view.h>
 #include <nlohmann/json.hpp>
 #include <iostream>
@@ -29,6 +30,10 @@
 #include <udho/manifold/visualize.h>
 
 namespace testing {
+
+using channel_type         = udho::net::channels::testing;
+using connection_type      = udho::net::connection<channel_type>;
+using test_connection_type = udho::net::connections::testing;
 
 namespace detail{
 constexpr std::size_t digits10(std::size_t n) {
@@ -269,7 +274,7 @@ struct facet<testing::C00, testing::F00> {
     facet(component_type& component, const config& conf, std::size_t id): _component(component), _config(conf) {}
 
     template <typename... Components, typename NextT>
-    void operator()(const udho::manifold::journal<Components...>& journal, NextT&& next, std::stringstream& stream) const {
+    void operator()(const udho::manifold::journal<Components...>& journal, NextT&& next, testing::connection_type&, std::stringstream& stream) const {
         stream << "C00_F00(param=" << _config[component_type::param::val].value() << ")";
         result res{_component.message == "accept"};
         stream << (res.accepted() ? "[PASS]" : "[FAIL]") << "\n";
@@ -296,7 +301,7 @@ struct facet<testing::C01, testing::F01> {
     facet(component_type& component, const config& conf, std::size_t id): _component(component), _config(conf) {}
 
     template <typename... Components, typename NextT>
-    void operator()(const udho::manifold::journal<Components...>& journal, NextT&& next, std::stringstream& stream) const {
+    void operator()(const udho::manifold::journal<Components...>& journal, NextT&& next, testing::connection_type&, std::stringstream& stream) const {
         stream << "C01_F01(param=" << _config[component_type::param::val].value() << ")";
         result res{_component.message == "accept"};
         stream << (res.accepted() ? "[PASS]" : "[FAIL]") << "\n";
@@ -324,7 +329,7 @@ struct facet<testing::C10, testing::F10> {
     facet(component_type& component, const config& conf, std::size_t id): _component(component), _config(conf) {}
 
     template <typename... Components, typename NextT>
-    void operator()(const udho::manifold::journal<Components...>& journal, NextT&& next, std::stringstream& stream) const {
+    void operator()(const udho::manifold::journal<Components...>& journal, NextT&& next, testing::connection_type&, std::stringstream& stream) const {
         stream << "C10_F10(param=" << _config[component_type::param::val].value() << ")";
         result res{_component.message == "accept" && _config[component_type::enabled::val].value()};
         stream << (res.accepted() ? "[PASS]" : "[FAIL]") << "\n";
@@ -350,7 +355,7 @@ struct facet<testing::C10, testing::X10> {
     facet(component_type& component, const config& conf, std::size_t id): _component(component), _config(conf) {}
 
     template <typename... Components, typename NextT>
-    void operator()(const udho::manifold::journal<Components...>& journal, NextT&& next, std::stringstream& stream) const {
+    void operator()(const udho::manifold::journal<Components...>& journal, NextT&& next, testing::connection_type&, std::stringstream& stream) const {
         stream << "C10_X10(param=" << _config[component_type::param::val].value() << ")[PASS]\n";
         next.pass();
     }
@@ -370,7 +375,7 @@ struct facet<testing::C11, testing::F11> {
     facet(component_type& component, const config& conf, std::size_t id): _component(component), _config(conf) {}
 
     template <typename... Components, typename NextT>
-    void operator()(const udho::manifold::journal<Components...>& journal, NextT&& next, std::stringstream& stream) const {
+    void operator()(const udho::manifold::journal<Components...>& journal, NextT&& next, testing::connection_type&, std::stringstream& stream) const {
         stream << "C11_F11(param=" << _config[component_type::param::val].value() << ")";
         result res{_component.message == "accept" && _config[component_type::enabled::val].value()};
         stream << (res.accepted() ? "[PASS]" : "[FAIL]") << "\n";
@@ -396,7 +401,7 @@ struct facet<testing::C11, testing::X11> {
     facet(component_type& component, const config& conf, std::size_t id): _component(component), _config(conf) {}
 
     template <typename... Components, typename NextT>
-    void operator()(const udho::manifold::journal<Components...>& journal, NextT&& next, std::stringstream& stream) const {
+    void operator()(const udho::manifold::journal<Components...>& journal, NextT&& next, testing::connection_type&, std::stringstream& stream) const {
         stream << "C11_X11(param=" << _config[component_type::param::val].value() << ")[PASS]\n";
         next.pass();
     }
@@ -417,7 +422,7 @@ struct facet<testing::C20, testing::F20> {
     facet(component_type& component, const config& conf, std::size_t id): _component(component), _config(conf) {}
 
     template <typename... Components, typename NextT>
-    void operator()(const udho::manifold::journal<Components...>& journal, NextT&& next, std::stringstream& stream) const {
+    void operator()(const udho::manifold::journal<Components...>& journal, NextT&& next, testing::connection_type&, std::stringstream& stream) const {
         stream << "C20_F20(param=" << _config[component_type::param::val].value() << ")";
         result res{_component.message == "accept" && _config[component_type::enabled::val].value()};
         stream << (res.accepted() ? "[PASS]" : "[FAIL]") << "\n";
@@ -444,7 +449,7 @@ struct facet<testing::C20, testing::F23> {
     facet(component_type& component, const config& conf, std::size_t id): _component(component), _config(conf) {}
 
     template <typename... Components, typename NextT>
-    void operator()(const udho::manifold::journal<Components...>& journal, NextT&& next, std::stringstream& stream) const {
+    void operator()(const udho::manifold::journal<Components...>& journal, NextT&& next, testing::connection_type&, std::stringstream& stream) const {
         stream << "C20_F23(param=" << _config[component_type::param::val].value() << ")[PASS]\n";
         result res{true}; // Always pass
         next.pass(std::move(res));
@@ -465,7 +470,7 @@ struct facet<testing::C21, testing::F21> {
     facet(component_type& component, const config& conf, std::size_t id): _component(component), _config(conf) {}
 
     template <typename... Components, typename NextT>
-    void operator()(const udho::manifold::journal<Components...>& journal, NextT&& next, std::stringstream& stream) const {
+    void operator()(const udho::manifold::journal<Components...>& journal, NextT&& next, testing::connection_type&, std::stringstream& stream) const {
         stream << "C21_F21(param=" << _config[component_type::param::val].value() << ")";
         result res{_component.message == "accept" && _config[component_type::enabled::val].value()};
         stream << (res.accepted() ? "[PASS]" : "[FAIL]") << "\n";
@@ -492,7 +497,7 @@ struct facet<testing::C21, testing::F24> {
     facet(component_type& component, const config& conf, std::size_t id): _component(component), _config(conf) {}
 
     template <typename... Components, typename NextT>
-    void operator()(const udho::manifold::journal<Components...>& journal, NextT&& next, std::stringstream& stream) const {
+    void operator()(const udho::manifold::journal<Components...>& journal, NextT&& next, testing::connection_type&, std::stringstream& stream) const {
         stream << "C21_F24(param=" << _config[component_type::param::val].value() << ")[PASS]\n";
         result res{true}; // Always pass
         next.pass(std::move(res));
@@ -514,7 +519,7 @@ struct facet<testing::MSC, testing::F00> {
     facet(component_type& component, const config& conf, std::size_t id): _component(component), _config(conf) {}
 
     template <typename... Components, typename NextT>
-    void operator()(const udho::manifold::journal<Components...>& journal, NextT&& next, std::stringstream& stream) const {
+    void operator()(const udho::manifold::journal<Components...>& journal, NextT&& next, testing::connection_type&, std::stringstream& stream) const {
         stream << "MSC_F00(param=" << _config[component_type::param::val].value() << ")";
         result res{_component.message == "accept"};
         stream << (res.accepted() ? "[PASS]" : "[FAIL]") << "\n";
@@ -541,7 +546,7 @@ struct facet<testing::MSC, testing::F11> {
     facet(component_type& component, const config& conf, std::size_t id): _component(component), _config(conf) {}
 
     template <typename... Components, typename NextT>
-    void operator()(const udho::manifold::journal<Components...>& journal, NextT&& next, std::stringstream& stream) const {
+    void operator()(const udho::manifold::journal<Components...>& journal, NextT&& next, testing::connection_type&, std::stringstream& stream) const {
         stream << "MSC_F11(param=" << _config[component_type::param::val].value() << ")[PASS]\n";
         result res{true};
         next.pass(std::move(res));
@@ -562,7 +567,7 @@ struct facet<testing::MSC, testing::F22> {
     facet(component_type& component, const config& conf, std::size_t id): _component(component), _config(conf) {}
 
     template <typename... Components, typename NextT>
-    void operator()(const udho::manifold::journal<Components...>& journal, NextT&& next, std::stringstream& stream) const {
+    void operator()(const udho::manifold::journal<Components...>& journal, NextT&& next, testing::connection_type&, std::stringstream& stream) const {
         stream << "MSC_F22(param=" << _config[component_type::param::val].value() << ")[PASS]\n";
         result res{true};
         next.pass(std::move(res));
@@ -730,8 +735,12 @@ TEST_CASE("Pipeline System - Fabric Verification", "[manifold][pipeline][fabric]
 
 TEST_CASE("Pipeline System - Basic Flow Execution", "[manifold][pipeline][basic]") {
     using label_type    = testing::Label1;
-    using runtime_type  = udho::manifold::basic_runtime<label_type, std::stringstream>;
+    using runtime_type  = udho::manifold::basic_runtime<label_type, testing::channel_type>;
     using flow_type     = runtime_type::flow_type;
+
+    boost::asio::io_context io_context;
+    testing::channel_type channel;
+    testing::test_connection_type connection(io_context, channel);
 
     SECTION("Complete pipeline execution with all accepts") {
         testing::MSC msc{"accept"};
@@ -764,18 +773,18 @@ TEST_CASE("Pipeline System - Basic Flow Execution", "[manifold][pipeline][basic]
 
         // Spawn and execute flow
         std::stringstream stream;
-        flow_type& flow = runtime.spawn(std::move(stream));
+        flow_type& flow = runtime.spawn(connection);
 
         {
             std::ofstream html("structure.html");
             udho::manifold::vis::html::runtime(html, runtime);
         }
 
-        flow.before([](const flow_type& cflow, bool reenter){
+        flow.before([&stream](const flow_type&, bool reenter){
             CHECK(!reenter);
 
             // Verify execution order and content
-            std::string output = cflow.stream().str();
+            std::string output = stream.str();
             INFO(output);
 
             // Stage 0 should execute
@@ -811,7 +820,7 @@ TEST_CASE("Pipeline System - Basic Flow Execution", "[manifold][pipeline][basic]
         });
 
         CHECK(runtime.count() == 1);
-        flow.start();
+        flow.start(stream);
         CHECK(runtime.count() == 0);
         CHECK(terminated);
     }
@@ -844,12 +853,12 @@ TEST_CASE("Pipeline System - Basic Flow Execution", "[manifold][pipeline][basic]
         runtime.load(config_json);
 
         std::stringstream stream;
-        flow_type& flow = runtime.spawn(std::move(stream));
+        flow_type& flow = runtime.spawn(connection);
 
-        flow.before([](const flow_type& cflow, bool reenter){
+        flow.before([&stream](const flow_type&, bool reenter){
             CHECK(!reenter);
 
-            std::string output = cflow.stream().str();
+            std::string output = stream.str();
 
             // Should have C00 failure and stop there
             CHECK(output.find("C00_F00(param=test)[FAIL]") != std::string::npos);
@@ -858,7 +867,7 @@ TEST_CASE("Pipeline System - Basic Flow Execution", "[manifold][pipeline][basic]
             CHECK(output.find("C20_F20") == std::string::npos); // Should not execute
         });
 
-        flow.start();
+        flow.start(stream);
     }
 
     SECTION("Pipeline with failure in stage 1") {
@@ -889,12 +898,12 @@ TEST_CASE("Pipeline System - Basic Flow Execution", "[manifold][pipeline][basic]
         runtime.load(config_json);
 
         std::stringstream stream;
-        flow_type& flow = runtime.spawn(std::move(stream));
+        flow_type& flow = runtime.spawn(connection);
 
-        flow.before([](const flow_type& cflow, bool reenter){
+        flow.before([&stream](const flow_type&, bool reenter){
             CHECK(!reenter);
 
-            std::string output = cflow.stream().str();
+            std::string output = stream.str();
             INFO(output);
 
             // Stage 0 should execute
@@ -909,14 +918,18 @@ TEST_CASE("Pipeline System - Basic Flow Execution", "[manifold][pipeline][basic]
             CHECK(output.find("C20_F20") == std::string::npos); // Should not execute
         });
 
-        flow.start();
+        flow.start(stream);
     }
 }
 
 TEST_CASE("Pipeline System - Patch Configuration", "[manifold][pipeline][patch]") {
     using label_type    = testing::Label1;
-    using runtime_type  = udho::manifold::basic_runtime<label_type, std::stringstream>;
+    using runtime_type  = udho::manifold::basic_runtime<label_type, testing::channel_type>;
     using flow_type     = runtime_type::flow_type;
+
+    boost::asio::io_context io_context;
+    testing::channel_type channel;
+    testing::test_connection_type connection(io_context, channel);
 
     SECTION("Patch config modifies configuration between stages") {
         testing::MSC msc{"accept"};
@@ -946,12 +959,12 @@ TEST_CASE("Pipeline System - Patch Configuration", "[manifold][pipeline][patch]"
         runtime.load(config_json);
 
         std::stringstream stream;
-        flow_type& flow = runtime.spawn(std::move(stream));
+        flow_type& flow = runtime.spawn(connection);
 
-        flow.before([](const flow_type& cflow, bool reenter){
+        flow.before([&stream](const flow_type&, bool reenter){
             CHECK(!reenter);
 
-            std::string output = cflow.stream().str();
+            std::string output = stream.str();
 
             // Verify patch config was applied:
             // 1. C10 should have param="patched-by-stage0" (changed by patch_config<Label1, 0>)
@@ -969,16 +982,20 @@ TEST_CASE("Pipeline System - Patch Configuration", "[manifold][pipeline][patch]"
             CHECK(output.find("C21_F21(param=initial)[PASS]") != std::string::npos);
         });
 
-        std::string out2 = flow.stream().str();
+        std::string out2 = stream.str();
 
-        flow.start();
+        flow.start(stream);
     }
 }
 
 TEST_CASE("Pipeline System - Configuration Disables Components", "[manifold][pipeline][config]") {
     using label_type    = testing::Label1;
-    using runtime_type  = udho::manifold::basic_runtime<label_type, std::stringstream>;
+    using runtime_type  = udho::manifold::basic_runtime<label_type, testing::channel_type>;
     using flow_type     = runtime_type::flow_type;
+
+    boost::asio::io_context io_context;
+    testing::channel_type channel;
+    testing::test_connection_type connection(io_context, channel);
 
     SECTION("Components disabled by configuration should fail") {
         testing::MSC msc{"accept"};
@@ -1008,12 +1025,12 @@ TEST_CASE("Pipeline System - Configuration Disables Components", "[manifold][pip
         runtime.load(config_json);
 
         std::stringstream stream;
-        flow_type& flow = runtime.spawn(std::move(stream));
+        flow_type& flow = runtime.spawn(connection);
 
-        flow.before([](const flow_type& cflow, bool reenter){
+        flow.before([&stream](const flow_type&, bool reenter){
             CHECK(!reenter);
 
-            std::string output = cflow.stream().str();
+            std::string output = stream.str();
             INFO(output);
 
             // C10 should fail because enabled=false
@@ -1024,6 +1041,6 @@ TEST_CASE("Pipeline System - Configuration Disables Components", "[manifold][pip
             CHECK(output.find("C20_F20") == std::string::npos);
         });
 
-        flow.start();
+        flow.start(stream);
     }
 }

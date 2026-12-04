@@ -14,7 +14,7 @@
 #include <udho/manifold/config.h>
 #include <udho/manifold/config.h>
 #include <udho/manifold/journal.h>
-#include <boost/beast/_experimental/test/stream.hpp>
+#include <udho/net/connection.h>
 #include <udho/manifold/portal.h>
 #include <udho/manifold/context.h>
 #include <udho/manifold/runtime.h>
@@ -28,13 +28,14 @@
 #include <udho/manifold/journal_view.h>
 #include <udho/manifold/configs_view.h>
 
-using stream_type      = boost::beast::test::stream; // udho::net::types::socket;
+using channel_type    = udho::net::channels::testing;
+using connection_type = udho::net::connections::testing;
 
 namespace callbacks{
     using namespace udho::www::components;
     using namespace udho::manifold;
 
-    using handler = basic_handler<stream_type>;
+    using handler = basic_handler<connection_type>;
 
     struct nodef{
         nodef() = delete;
@@ -70,8 +71,6 @@ namespace callbacks{
 
 
 TEST_CASE("udho manifold pipeline stage 0", "[manifold][pipeline]") {
-    using stream_type      = boost::beast::test::stream; // udho::net::types::socket;
-
     using namespace udho::hazo::string::literals;
 
     auto actions1 =
@@ -98,13 +97,14 @@ TEST_CASE("udho manifold pipeline stage 0", "[manifold][pipeline]") {
 
     SECTION("Single mount point") {
         boost::asio::io_context io_context;
+        channel_type channel;
         auto table  = udho::url::mountpoints_table(std::move(mount_point1));
         auto router = udho::url::router(std::move(table));
 
         auto routing = udho::www::components::routing(std::move(router));
 
         using routing_component_type     = std::decay_t<decltype(routing)>;
-        using protocol_component_type    = udho::www::components::protocols::http<stream_type>;
+        using protocol_component_type    = udho::www::components::protocols::http<connection_type>;
         using navigator_component_type   = udho::www::components::navigators::pretty;
 
         using composition_type = udho::manifold::composition<
@@ -143,9 +143,10 @@ TEST_CASE("udho manifold pipeline stage 0", "[manifold][pipeline]") {
                 "Accept: application/json, text/html\r\n"
                 "Connection: keep-alive\r\n"
                 "\r\n";
-            stream_type stream(io_context, request_data);
+            connection_type connection(io_context, channel);
+            connection.stream().append(request_data);
 
-            pipeline.then([&stream, &pipeline, &journal](udho::manifold::evaluation_result success){
+            pipeline.then([&connection, &pipeline, &journal](udho::manifold::evaluation_result success){
                 CHECK(!success);
 
                 CHECK(journal.count<udho::www::feature::header_reader>() == 1);
@@ -162,7 +163,7 @@ TEST_CASE("udho manifold pipeline stage 0", "[manifold][pipeline]") {
 
                 // CHECK(route.type() == udho::url::detail::route_index::type::none);
 
-            }).eval(stream);
+            }).eval(connection);
             io_context.run();
         }
 
@@ -179,9 +180,10 @@ TEST_CASE("udho manifold pipeline stage 0", "[manifold][pipeline]") {
                 "Accept: application/json, text/html\r\n"
                 "Connection: keep-alive\r\n"
                 "\r\n";
-            stream_type stream(io_context, request_data);
+            connection_type connection(io_context, channel);
+            connection.stream().append(request_data);
 
-            pipeline.then([&stream, &pipeline, &journal](udho::manifold::evaluation_result success){
+            pipeline.then([&connection, &pipeline, &journal](udho::manifold::evaluation_result success){
                 CHECK(success);
 
                 CHECK(journal.count<udho::www::feature::header_reader>() == 1);
@@ -201,20 +203,21 @@ TEST_CASE("udho manifold pipeline stage 0", "[manifold][pipeline]") {
                 CHECK(route.action() == 1);
 
                 return;
-            }).eval(stream);
+            }).eval(connection);
             io_context.run();
         }
     }
 
     SECTION("Multiple mount points") {
         boost::asio::io_context io_context;
+        channel_type channel;
         auto table  = std::move(mount_point1) | std::move(mount_point2) | std::move(mount_point3);
         auto router = udho::url::router(std::move(table));
 
         auto routing = udho::www::components::routing(std::move(router));
 
         using routing_component_type     = std::decay_t<decltype(routing)>;
-        using protocol_component_type    = udho::www::components::protocols::http<stream_type>;
+        using protocol_component_type    = udho::www::components::protocols::http<connection_type>;
         using navigator_component_type   = udho::www::components::navigators::pretty;
 
         using composition_type = udho::manifold::composition<
@@ -253,9 +256,10 @@ TEST_CASE("udho manifold pipeline stage 0", "[manifold][pipeline]") {
                 "Accept: application/json, text/html\r\n"
                 "Connection: keep-alive\r\n"
                 "\r\n";
-            stream_type stream(io_context, request_data);
+            connection_type connection(io_context, channel);
+            connection.stream().append(request_data);
 
-            pipeline.then([&stream, &pipeline, &journal](udho::manifold::evaluation_result success){
+            pipeline.then([&connection, &pipeline, &journal](udho::manifold::evaluation_result success){
                 // const auto& journal = pipeline.journal();
 
                 CHECK(!success);
@@ -278,7 +282,7 @@ TEST_CASE("udho manifold pipeline stage 0", "[manifold][pipeline]") {
                 } catch(const std::exception& e) {
                     std::cout << "Caught exception: '" << e.what() << "'\n";
                 }
-            }).eval(stream);
+            }).eval(connection);
             io_context.run();
         }
 
@@ -294,9 +298,10 @@ TEST_CASE("udho manifold pipeline stage 0", "[manifold][pipeline]") {
                 "Accept: application/json, text/html\r\n"
                 "Connection: keep-alive\r\n"
                 "\r\n";
-            stream_type stream(io_context, request_data);
+            connection_type connection(io_context, channel);
+            connection.stream().append(request_data);
 
-            pipeline.then([&stream, &pipeline, &journal](udho::manifold::evaluation_result success){
+            pipeline.then([&connection, &pipeline, &journal](udho::manifold::evaluation_result success){
                 if(!success) {
                     CHECK(success.has_exception());
                     try {
@@ -326,7 +331,7 @@ TEST_CASE("udho manifold pipeline stage 0", "[manifold][pipeline]") {
                 CHECK(route.action() == 1);
 
                 return;
-            }).eval(stream);
+            }).eval(connection);
             io_context.run();
         }
 
@@ -342,9 +347,10 @@ TEST_CASE("udho manifold pipeline stage 0", "[manifold][pipeline]") {
                 "Accept: application/json, text/html\r\n"
                 "Connection: keep-alive\r\n"
                 "\r\n";
-            stream_type stream(io_context, request_data);
+            connection_type connection(io_context, channel);
+            connection.stream().append(request_data);
 
-            pipeline.then([&stream, &pipeline, &journal](udho::manifold::evaluation_result success){
+            pipeline.then([&connection, &pipeline, &journal](udho::manifold::evaluation_result success){
                 if(!success) {
                     CHECK(success.has_exception());
                     try {
@@ -374,7 +380,7 @@ TEST_CASE("udho manifold pipeline stage 0", "[manifold][pipeline]") {
                 CHECK(route.action() == 1);
 
                 return;
-            }).eval(stream);
+            }).eval(connection);
             io_context.run();
         }
     }

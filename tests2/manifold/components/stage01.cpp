@@ -38,12 +38,16 @@
 #include <udho/manifold/flow.h>
 #include <udho/view/bridges/lua.h>
 #include <udho/net/listener.h>
+#include <udho/net/supervisor.h>
 
 
 using namespace udho::www::components;
 using namespace udho::manifold;
 
-template <typename StreamT>
+using channel_type    = udho::net::channels::testing;
+using connection_type = udho::net::connection<channel_type>;
+using test_connection_type = udho::net::connections::testing;
+
 struct basic_callbacks{
     struct nodef{
         nodef() = delete;
@@ -76,29 +80,28 @@ struct basic_callbacks{
     }
 };
 
-using test_callbacks = basic_callbacks<boost::beast::test::stream>;
+using test_callbacks = basic_callbacks;
 
 namespace testing{
 
-template <typename StreamT>
 auto router() {
     using namespace udho::hazo::string::literals;
     auto actions1 =
-        udho::url::slot("f0"_h,  &basic_callbacks<StreamT>::f0)  << udho::url::home(udho::url::verb::get)                                                         |
-        udho::url::slot("f1"_h,  &basic_callbacks<StreamT>::f1)  << udho::url::regx(udho::url::verb::post, "/f1/(\\w+)/(\\w+)/(\\d+)/(\\d+)", "/f1/{}/{}/{}")      |
-        udho::url::slot("f2"_h,  &basic_callbacks<StreamT>::f2)  << udho::url::regx(udho::url::verb::get, "/f2-(\\d+)/(\\w+)", "/f2-{}/{}")
+        udho::url::slot("f0"_h,  &basic_callbacks::f0)  << udho::url::home(udho::url::verb::get)                                                         |
+        udho::url::slot("f1"_h,  &basic_callbacks::f1)  << udho::url::regx(udho::url::verb::post, "/f1/(\\w+)/(\\w+)/(\\d+)/(\\d+)", "/f1/{}/{}/{}")      |
+        udho::url::slot("f2"_h,  &basic_callbacks::f2)  << udho::url::regx(udho::url::verb::get, "/f2-(\\d+)/(\\w+)", "/f2-{}/{}")
     ;
 
     auto actions2 =
-        udho::url::slot("f0"_h,  &basic_callbacks<StreamT>::f0)  << udho::url::home(udho::url::verb::get)                                                         |
-        udho::url::slot("f1"_h,  &basic_callbacks<StreamT>::f1)  << udho::url::regx(udho::url::verb::get, "/f1/(\\w+)/(\\w+)/(\\d+)/(\\d+)", "/f1/{}/{}/{}")      |
-        udho::url::slot("f2"_h,  &basic_callbacks<StreamT>::f2)  << udho::url::regx(udho::url::verb::get, "/f2-(\\d+)/(\\w+)", "/f2-{}/{}")
+        udho::url::slot("f0"_h,  &basic_callbacks::f0)  << udho::url::home(udho::url::verb::get)                                                         |
+        udho::url::slot("f1"_h,  &basic_callbacks::f1)  << udho::url::regx(udho::url::verb::get, "/f1/(\\w+)/(\\w+)/(\\d+)/(\\d+)", "/f1/{}/{}/{}")      |
+        udho::url::slot("f2"_h,  &basic_callbacks::f2)  << udho::url::regx(udho::url::verb::get, "/f2-(\\d+)/(\\w+)", "/f2-{}/{}")
     ;
 
     auto actions3 =
-        udho::url::slot("f0"_h,  &basic_callbacks<StreamT>::f0)  << udho::url::home(udho::url::verb::get)                                                         |
-        udho::url::slot("f1"_h,  &basic_callbacks<StreamT>::f1)  << udho::url::regx(udho::url::verb::get, "/f1/(\\w+)/(\\w+)/(\\d+)/(\\d+)", "/f1/{}/{}/{}")      |
-        udho::url::slot("f2"_h,  &basic_callbacks<StreamT>::f2)  << udho::url::regx(udho::url::verb::get, "/f2-(\\d+)/(\\w+)", "/f2-{}/{}")
+        udho::url::slot("f0"_h,  &basic_callbacks::f0)  << udho::url::home(udho::url::verb::get)                                                         |
+        udho::url::slot("f1"_h,  &basic_callbacks::f1)  << udho::url::regx(udho::url::verb::get, "/f1/(\\w+)/(\\w+)/(\\d+)/(\\d+)", "/f1/{}/{}/{}")      |
+        udho::url::slot("f2"_h,  &basic_callbacks::f2)  << udho::url::regx(udho::url::verb::get, "/f2-(\\d+)/(\\w+)", "/f2-{}/{}")
     ;
 
     auto mount_point1 = udho::url::mount("root"_h, "/",    std::move(actions1));
@@ -111,26 +114,24 @@ auto router() {
 }
 
 auto test_url() {
-    return router<boost::beast::test::stream>();
+    return router();
 }
 
 auto tcp_url() {
-    return router<udho::net::detail::wire_types<boost::asio::ip::tcp>::socket_type>();
+    return router();
 }
 
-template <typename StreamT>
-using test_case_router_type = std::decay_t<decltype(router<StreamT>())>;
+using test_case_router_type = std::decay_t<decltype(router())>;
 
 
-template <typename StreamT>
+template <typename ConnectionT>
 struct basic_www{
-    using router_type                = test_case_router_type<StreamT>;
-    using handler_component_type     = udho::www::components::basic_handler<StreamT>;
+    using router_type                = test_case_router_type;
+    using handler_component_type     = udho::www::components::basic_handler<ConnectionT>;
     using connection_component_type  = udho::www::components::connection;
     using db_component_type          = udho::www::components::db::pg<>;
     using routing_component_type     = udho::www::components::routing<router_type>;
-    using stream_type                = StreamT;
-    using protocol_component_type    = udho::www::components::protocols::http<stream_type>;
+    using protocol_component_type    = udho::www::components::protocols::http<ConnectionT>;
     using navigator_component_type   = udho::www::components::navigators::pretty;
     using cookies_component_type     = udho::www::components::cookies;
     using session_component_type     = udho::www::components::session<udho::session::storage::fs, udho::session::modes::lazy>;
@@ -139,11 +140,11 @@ struct basic_www{
 
 }
 
-template <typename StreamT>
-struct udho::manifold::sketch<testing::basic_www<StreamT>>{
-    using www_type = testing::basic_www<StreamT>;
+template <typename ConnectionT>
+struct udho::manifold::sketch<testing::basic_www<ConnectionT>>{
+    using www_type = testing::basic_www<ConnectionT>;
 
-    using stream_type = StreamT;
+    using stream_type = ConnectionT;
 
     using composition_type = udho::manifold::composition<
         typename www_type::handler_component_type,
@@ -169,11 +170,13 @@ struct udho::manifold::sketch<testing::basic_www<StreamT>>{
 
 namespace testing{
 
-template <typename StreamT = boost::beast::test::stream>
+template <typename ChannelT = channel_type>
 struct framework{
-    using label_type             = testing::basic_www<StreamT>;
+    using channel_type           = ChannelT;
+    using connection_type        = udho::net::connection<channel_type>;
+    using label_type             = testing::basic_www<connection_type>;
     using sketch_type            = udho::manifold::sketch<label_type>;
-    using runtime_type           = udho::manifold::basic_runtime<label_type, StreamT>;
+    using runtime_type           = udho::manifold::basic_runtime<label_type, channel_type>;
     using flow_type              = typename runtime_type::flow_type;
     using composition_type       = typename runtime_type::composition_type;
     using routing_component_type = typename label_type::routing_component_type;
@@ -184,7 +187,7 @@ struct framework{
     static_assert(runtime_type::Count >= 2);
 
     template <typename... Components>
-    framework(test_case_router_type<StreamT>&& router, Components&&... components)
+    framework(test_case_router_type&& router, Components&&... components)
         : _connection(router.summary()), _handler(_connection.responses()), _routing(std::move(router)), _runtime(_routing, _handler, _connection, std::forward<Components>(components)...) {}
 
     runtime_type& runtime() { return _runtime; }
@@ -198,13 +201,14 @@ private:
 
 }
 
-template <typename StreamT>
-struct udho::manifold::basic_terminal<testing::basic_www<StreamT>, StreamT> {
-    using label_type        = testing::basic_www<StreamT>;
-    using stream_type       = StreamT;
-    using ostream_type      = udho::net::basic_ostream<StreamT>;
-    using runtime_type      = basic_runtime<label_type, StreamT>;
-    using handler_type      = udho::www::components::basic_handler<StreamT>;
+template <typename ConnectionT>
+struct udho::manifold::basic_terminal<testing::basic_www<ConnectionT>, typename ConnectionT::channel_type> {
+    using label_type        = testing::basic_www<ConnectionT>;
+    using channel_type      = typename ConnectionT::channel_type;
+    using stream_type       = ConnectionT;
+    using ostream_type      = udho::net::basic_ostream<ConnectionT>;
+    using runtime_type      = basic_runtime<label_type, channel_type>;
+    using handler_type      = udho::www::components::basic_handler<ConnectionT>;
     using flow_type         = typename runtime_type::flow_type;
     using composition_type  = typename runtime_type::composition_type;
     using journal_type      = typename flow_type::journal_type;
@@ -283,7 +287,7 @@ private:
     template <typename... Args>
     ostream_type& get_ostream(flow_type& flow, bool restart, stream_type& stream, Args&&... args) {
         auto args_tuple = std::forward_as_tuple(std::forward<Args>(args)...);
-        auto lambda = [&flow, restart, &stream, args_tuple = std::move(args_tuple)](boost::system::error_code error, std::size_t bytes_written) -> bool {
+        auto lambda = [&flow, restart, &stream, args_tuple = std::move(args_tuple)](boost::system::error_code error, std::size_t bytes_written, bool) -> bool {
             if(error) {
                 flow.abort();
                 return false;
@@ -321,12 +325,13 @@ private:
 
 
 static constexpr const std::size_t route_locator_stage = udho::www::feature::locator::stage;
-template <typename StreamT>
-struct udho::manifold::transition<testing::basic_www<StreamT>, StreamT, route_locator_stage>{
-    using label_type             = testing::basic_www<StreamT>;
-    using stream_type            = StreamT;
+template <typename ConnectionT>
+struct udho::manifold::transition<testing::basic_www<ConnectionT>, typename ConnectionT::channel_type, route_locator_stage>{
+    using label_type             = testing::basic_www<ConnectionT>;
+    using channel_type           = typename ConnectionT::channel_type;
+    using stream_type            = ConnectionT;
     using sketch_type            = sketch<label_type>;
-    using runtime_type           = basic_runtime<label_type, stream_type>;
+    using runtime_type           = basic_runtime<label_type, channel_type>;
     using flow_type              = typename runtime_type::flow_type;
     using composition_type       = typename runtime_type::composition_type;
     using journal_type           = typename flow_type::journal_type;
@@ -359,12 +364,13 @@ struct udho::manifold::transition<testing::basic_www<StreamT>, StreamT, route_lo
 
 static constexpr const std::size_t action_transition_stage = 2;
 
-template <typename StreamT>
-struct udho::manifold::transition<testing::basic_www<StreamT>, StreamT, action_transition_stage>{
-    using label_type             = testing::basic_www<StreamT>;
-    using stream_type            = StreamT;
+template <typename ConnectionT>
+struct udho::manifold::transition<testing::basic_www<ConnectionT>, typename ConnectionT::channel_type, action_transition_stage>{
+    using label_type             = testing::basic_www<ConnectionT>;
+    using channel_type           = typename ConnectionT::channel_type;
+    using stream_type            = ConnectionT;
     using sketch_type            = sketch<label_type>;
-    using runtime_type           = basic_runtime<label_type, stream_type>;
+    using runtime_type           = basic_runtime<label_type, channel_type>;
     using flow_type              = typename runtime_type::flow_type;
     using composition_type       = typename runtime_type::composition_type;
     using journal_type           = typename flow_type::journal_type;
@@ -376,7 +382,7 @@ struct udho::manifold::transition<testing::basic_www<StreamT>, StreamT, action_t
     using routing_component_type = typename label_type::routing_component_type;
 
     template <typename... Args>
-    static void apply(flow_type& flow, pipeline_type& p, configs_type& config, StreamT& stream, Args&&... args) {
+    static void apply(flow_type& flow, pipeline_type& p, configs_type& config, ConnectionT& stream, Args&&... args) {
         // { essentials
         composition_type& composition = p.composition();
         const journal_type& journal   = p.journal();
@@ -394,7 +400,7 @@ struct udho::manifold::transition<testing::basic_www<StreamT>, StreamT, action_t
 
         // { add finish lambda to handler component
         auto args_tuple = std::forward_as_tuple(std::forward<Args>(args)...);
-        auto lambda = [&p, &stream, &flow, args_tuple = std::move(args_tuple)](boost::system::error_code error, std::size_t bytes_written) -> bool {
+        auto lambda = [&p, &stream, &flow, args_tuple = std::move(args_tuple)](boost::system::error_code error, std::size_t bytes_written, bool) -> bool {
             if(error) {
                 flow.abort();
                 return false;
@@ -408,8 +414,8 @@ struct udho::manifold::transition<testing::basic_www<StreamT>, StreamT, action_t
             );
             return true;
         };
-        using handler_type = udho::www::components::basic_handler<StreamT>;
-        using ostream_type = udho::net::basic_ostream<StreamT>;
+        using handler_type = udho::www::components::basic_handler<ConnectionT>;
+        using ostream_type = udho::net::basic_ostream<ConnectionT>;
 
         auto ex_lambda = [&flow, &stream, args_tuple = std::move(args_tuple)](ostream_type& ostream){
             if(ostream.has_exception()){
@@ -447,6 +453,7 @@ static_assert(udho::www::feature::body_reader::stage > udho::www::feature::ident
 
 TEST_CASE("udho manifold pipeline stage 0", "[manifold][pipeline]") {
     boost::asio::io_context io_context;
+    channel_type channel;
     // { session component
     using catalogue_type = udho::session::catalogue<udho::session::storage::fs, udho::session::modes::lazy>;
     catalogue_type catalogue{udho::session::storage::fs{}};
@@ -478,12 +485,12 @@ TEST_CASE("udho manifold pipeline stage 0", "[manifold][pipeline]") {
         "\r\n"
         "Hello, Earth!"
         ;
-    boost::beast::test::stream stream_in(io_context, request_data);
-    boost::beast::test::stream stream_out(io_context);
-    stream_in.connect(stream_out);
+    test_connection_type connection(io_context, channel);
+    connection.stream().append(request_data);
+    auto& stream_out = connection.out();
 
-    auto framework  = testing::framework(testing::test_url(), session, resources);
-    auto& flow      = framework.runtime().spawn(std::move(stream_in));
+    auto framework  = testing::framework<>(testing::test_url(), session, resources);
+    auto& flow      = framework.runtime().spawn(connection);
 
     using framework_type = std::decay_t<decltype(framework)>;
     using runtime_type   = framework_type::runtime_type;
@@ -667,18 +674,18 @@ TEST_CASE("udho manifold pipeline stage 0 with tcp stream", "[manifold][pipeline
     auto resources  = udho::www::components::resources(cstore);
     // }
 
-    using socket_type    = udho::net::detail::wire_types<boost::asio::ip::tcp>::socket_type;
-    using framework_type = testing::framework<socket_type>;
+    using tcp_channel_type = udho::net::channels::http;
+    using framework_type = testing::framework<tcp_channel_type>;
     using portal_type    = typename udho::manifold::detail::get_portal_type<framework_type::composition_type>::type;
     using context_type   = typename udho::manifold::detail::get_context_for_portal<portal_type>::type;
-    using listener_type  = udho::net::basic_plain_listener<framework_type::runtime_type, socket_type>;
-    using endpoint_type  = typename listener_type::endpoint_type;
 
     auto framework  = framework_type(testing::tcp_url(), session, resources);
 
     lua.bind(udho::view::data::type<context_type>{});
 
-    listener_type listener(io, framework.runtime(), endpoint_type{boost::asio::ip::tcp::v4(), 9999});
+    tcp_channel_type channel({boost::asio::ip::tcp::v4(), 9999});
+    auto supervisor = udho::net::supervisor(io, channel, framework.runtime());
+    auto listener   = udho::net::listener(supervisor);
 
     listener.start();
 

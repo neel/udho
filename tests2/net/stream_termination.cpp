@@ -76,10 +76,11 @@ TEST_CASE("HTTPS channel reports handshake failure with an unopened socket", "[n
     boost::asio::ip::tcp::endpoint endpoint;
     udho::net::channel<udho::net::transports::https> channel(std::move(endpoint));
     udho::net::transports::https::socket_type socket(io);
+    auto stream = channel.stream(std::move(socket));
 
     bool completed = false;
-    channel.async_open(std::move(socket),
-        [&](boost::system::error_code error, udho::net::transports::https::stream_type stream) {
+    channel.async_start(stream,
+        [&](boost::system::error_code error) {
             CHECK(error);
             channel.abort(stream);
             completed = true;

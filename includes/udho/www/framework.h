@@ -7,6 +7,7 @@
 #include <udho/www/label.h>
 #include <udho/manifold/runtime.h>
 #include <udho/www/sketch.h>
+#include <udho/net/channel.h>
 
 namespace udho{
 namespace www{
@@ -21,19 +22,22 @@ namespace www{
  * user-supplied components.
  *
  * @tparam Label Base www label.
- * @tparam StreamT Stream type used by the runtime.
+ * @tparam ProfileT Stream type used by the runtime.
  * @tparam RouterT Router type used by the routing component.
  *
  * @ingroup DoxyG_www
  */
-template <typename Label, typename StreamT, typename RouterT>
+template <typename Label, typename RouterT>
 struct runtime_generator{
     using router_type     = RouterT;
-    using connection_type = udho::www::components::connection;
-    using handler_type    = udho::www::components::basic_handler<StreamT>;
+    using transport_type  = typename Label::transport_type;
+    using channel_type    = udho::net::channel<transport_type>;
+    using connection_type = udho::net::connection<channel_type>;
+    using connection_component_type = udho::www::components::connection;
+    using handler_type    = udho::www::components::basic_handler<connection_type>;
     using routing_type    = udho::www::components::routing<router_type>;
     using rlabel_type     = typename Label::template append<routing_type>;
-    using runtime_type    = udho::manifold::basic_runtime<rlabel_type, StreamT>;
+    using runtime_type    = udho::manifold::basic_runtime<rlabel_type, channel_type>;
 
     runtime_generator() = delete;
     runtime_generator(const runtime_generator&) = delete;
@@ -94,7 +98,7 @@ struct runtime_generator{
     const router_type& router() const { return _routing.router(); }
 
 private:
-    connection_type _connection;
+    connection_component_type _connection;
     handler_type _handler;
     routing_type _routing;
 };
@@ -110,10 +114,11 @@ struct framework;
  *
  * @ingroup DoxyG_www
  */
-template <typename StreamT, typename Tag, typename... ExtraComponents>
-struct framework<www::basic_label<StreamT, Tag, ExtraComponents...>>  {
-    using label_type    = www::basic_label<StreamT, Tag, ExtraComponents...>;
-    // using endpoint_type = typename StreamT::endpoint_type;
+template <typename TransportT, typename Tag, typename... ExtraComponents>
+struct framework<www::basic_label<TransportT, Tag, ExtraComponents...>>  {
+    using transport_type = TransportT;
+    using label_type     = www::basic_label<transport_type, Tag, ExtraComponents...>;
+    // using endpoint_type = typename ProfileT::endpoint_type;
 
     /**
      * @brief Applies a router and returns a runtime generator.
@@ -126,9 +131,9 @@ struct framework<www::basic_label<StreamT, Tag, ExtraComponents...>>  {
      * @return Runtime generator owning routing and handler components.
      */
     template <typename RoutingTableT>
-    static runtime_generator<label_type, StreamT, udho::url::basic_router<RoutingTableT>> apply(udho::url::basic_router<RoutingTableT>&& router) {
+    static runtime_generator<label_type, udho::url::basic_router<RoutingTableT>> apply(udho::url::basic_router<RoutingTableT>&& router) {
         using router_type            = udho::url::basic_router<RoutingTableT>;
-        using runtime_generator_type = runtime_generator<label_type, StreamT, router_type>;
+        using runtime_generator_type = runtime_generator<label_type, router_type>;
 
         return runtime_generator_type(std::forward<router_type>(router));
     }

@@ -324,6 +324,11 @@ struct router{
         return operator[](hstr.str());
     }
 
+    inline summary::mount_point::url_proxy url(const std::string& mount_point, const std::string& label) const {
+        const summary::mount_point& mountpoint = route(mount_point);
+        return mountpoint.url(label);
+    }
+
     const_iterator begin() const { return _mount_points.cbegin(); }
     const_iterator end()   const { return _mount_points.cend(); }
     size_type      size()  const { return _mount_points.size(); }
@@ -335,7 +340,8 @@ struct router{
             index(&router::route, &router::size),
             iter (&router::begin, &router::end),
             fvar("size", &router::size),
-            func("route",&router::route);
+            func("route",&router::route),
+            func("url",&router::url);
     }
 
     private:

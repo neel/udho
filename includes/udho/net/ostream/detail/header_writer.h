@@ -29,10 +29,10 @@ namespace detail{
  *
  * flush() dispatches on strand; safe from any thread.
  */
-template <typename StreamT>
+template <typename ConnectionT>
 struct basic_header_writer{
-    using stream_type               = StreamT;
-    using executor_type             = typename stream_type::executor_type;
+    using connection_type           = ConnectionT;
+    using executor_type             = typename connection_type::executor_type;
     using strand_type               = boost::asio::strand<executor_type>;
     using encoding_type             = udho::net::types::transfer_encoding;
     using completion_callback_type  = std::function<void (boost::system::error_code, std::size_t)>;
@@ -40,8 +40,8 @@ struct basic_header_writer{
     using serializer_type           = boost::beast::http::response_serializer<boost::beast::http::empty_body>;
     using opt_serializer_type       = std::optional<serializer_type>;
 
-    basic_header_writer(stream_type& stream, strand_type& strand, response_type& response, completion_callback_type&& callback)
-        : _stream(stream), _strand(strand), _response(response), _serializer(_response), _completion(std::move(callback)), _bytes_written(0), _started(false), _finished(false) {}
+    basic_header_writer(connection_type& connection, strand_type& strand, response_type& response, completion_callback_type&& callback)
+        : _connection(connection), _strand(strand), _response(response), _serializer(_response), _completion(std::move(callback)), _bytes_written(0), _started(false), _finished(false) {}
 
     /**
      * @brief Asynchronously write headers (only once).
@@ -56,7 +56,7 @@ struct basic_header_writer{
             _started = true;
             // std::cout << "header started" << std::endl;
             boost::beast::http::async_write_header(
-                _stream, *_serializer,
+                _connection, *_serializer,
                 boost::asio::bind_executor(_strand,
                        [this](boost::system::error_code ec, std::size_t bytes) {
                            // std::cout << "header ended" << std::endl;
@@ -102,7 +102,7 @@ public:
     }
 
 private:
-    stream_type&                    _stream;
+    connection_type&                _connection;
     strand_type&                    _strand;
     response_type&                  _response;
     opt_serializer_type             _serializer;

@@ -23,7 +23,7 @@ namespace h11{
  * @brief Combined HTTP/1.1 reader that reads both headers and body sequentially.
  *
  * This class composes a `header_reader` and a `body_reader` to provide a complete
- * asynchronous interface for reading an HTTP request from a stream. It is designed
+ * asynchronous interface for reading an HTTP request from a connection. It is designed
  * to be used with `std::shared_ptr` (inherits from `enable_shared_from_this`) and
  * manages the underlying buffer that is shared between the header and body phases.
  *
@@ -39,22 +39,22 @@ namespace h11{
  * reads; after headers are parsed, any leftover data in the buffer is automatically
  * consumed by the body reader.
  *
- * @tparam StreamT The stream type (must satisfy the requirements of both
+ * @tparam ConnectionT The connection type (must satisfy the requirements of both
  *                 `header_reader` and `body_reader`).
  */
-template <typename StreamT>
-struct reader: public std::enable_shared_from_this<reader<StreamT>>{
+template <typename ConnectionT>
+struct reader: public std::enable_shared_from_this<reader<ConnectionT>>{
     using http_request_type     = boost::beast::http::header<true, boost::beast::http::fields>;
-    using header_reader_type    = h11::header_reader<StreamT>;
-    using stream_type           = StreamT;
+    using header_reader_type    = h11::header_reader<ConnectionT>;
+    using connection_type       = ConnectionT;
 
     /**
-     * @brief Construct a reader associated with a stream.
-     * @param stream The underlying stream (must outlive the reader).
+     * @brief Construct a reader associated with a connection.
+     * @param connection The underlying connection (must outlive the reader).
      *
      * The internal header buffer is default‑constructed and will grow as needed.
      */
-    explicit reader(stream_type& stream): _stream(stream), _header(_stream, _header_buffer) {}
+    explicit reader(connection_type& connection): _connection(connection), _header(_connection, _header_buffer) {}
 
     /**
      * @brief Get a const reference to the internal header buffer.
@@ -103,12 +103,12 @@ public:
      */
     template <typename Handler, typename Buffer>
     void upload(const http_request_type& request, Handler&& handler, const udho::net::detail::body_parser_config& config){
-        using body_reader_type = udho::net::protocols::h11::body_reader<Buffer, StreamT>;
+        using body_reader_type = udho::net::protocols::h11::body_reader<Buffer, ConnectionT>;
 
-        auto body = std::make_shared<body_reader_type>(request, _stream, config);
+        auto body = std::make_shared<body_reader_type>(request, _connection, config);
         body_reader_type& reader = *(body.get());
 
-        // lifetime of body is extended by teh start method while performing any asynchronous operations
+        // lifetime of body is extended by the start method while performing any asynchronous operations
         body->start([h = std::move(handler), this, &reader](boost::system::error_code ec, std::size_t bytes_transferred) mutable {
             auto result = reader.release(_header_buffer);
             // moving buffer is always legal irrespective of ec
@@ -138,10 +138,10 @@ public:
     }
 
     void shutdown() {
-        udho::utils::misc::detail::stream_termination<stream_type>::apply(_stream);
+        _connection.abort();
     }
 
-    stream_type& stream() { return _stream; }
+    connection_type& connection() { return _connection; }
 
 public:
 
@@ -151,7 +151,7 @@ public:
     /// @return Const reference to the internal header reader.
     const header_reader_type& header() const { return _header; }
 private:
-    stream_type&                  _stream;
+    connection_type&                  _connection;
     boost::beast::flat_buffer     _header_buffer;
     header_reader_type            _header;
 };

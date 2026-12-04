@@ -2,7 +2,9 @@
 #define UDHO_WWW_LABEL_H
 
 #include <udho/net/detail.h>
-#include <boost/beast/_experimental/test/stream.hpp>
+#include <udho/net/transport.h>
+#include <udho/net/channel.h>
+#include <udho/net/connection.h>
 
 namespace udho {
 namespace www {
@@ -14,18 +16,17 @@ namespace www {
  * optional extra components. The label is consumed by manifold runtime,
  * transition, terminal, and sketch specializations.
  *
- * @tparam StreamT Stream type used by the runtime.
+ * @tparam TransportT Stream type used by the runtime.
  * @tparam Tag Tag selecting the www sketch.
  * @tparam ExtraComponents Components appended to the default www composition.
  *
  * @ingroup DoxyG_www
  */
-template <typename StreamT, typename Tag, typename... ExtraComponents>
+template <typename TransportT, typename Tag, typename... ExtraComponents>
 struct basic_label{
-    /**
-     * @brief Stream type used by this label.
-     */
-    using stream_type = StreamT;
+    using transport_type  = TransportT;
+    using channel_type    = udho::net::channel<transport_type>;
+    using connection_type = udho::net::connection<channel_type>;
 
     /**
      * @brief Produces a new label with additional components appended.
@@ -33,7 +34,7 @@ struct basic_label{
      * @tparam X Component types to append to the label.
      */
     template <typename... X>
-    using append = basic_label<StreamT, Tag, ExtraComponents..., X...>;
+    using append = basic_label<TransportT, Tag, ExtraComponents..., X...>;
 };
 
 /**
@@ -47,12 +48,12 @@ struct basic_label{
  * @ingroup DoxyG_www
  */
 template <typename Tag, typename... ExtraComponents>
-using label = basic_label<udho::net::detail::wire_types<boost::asio::ip::tcp>::socket_type, Tag, ExtraComponents...>;
+using label = basic_label<udho::net::transports::http, Tag, ExtraComponents...>;
 
 /**
  * @brief Test-stream www label.
  *
- * Uses `boost::beast::test::stream` as the stream type for tests.
+ * Uses `udho::net::transports::testing` as the transport type for tests.
  *
  * @tparam Tag Tag selecting the www sketch.
  * @tparam ExtraComponents Components appended to the default www composition.
@@ -60,7 +61,7 @@ using label = basic_label<udho::net::detail::wire_types<boost::asio::ip::tcp>::s
  * @ingroup DoxyG_www
  */
 template <typename Tag, typename... ExtraComponents>
-using test = basic_label<boost::beast::test::stream, Tag, ExtraComponents...>;
+using test = basic_label<udho::net::transports::testing, Tag, ExtraComponents...>;
 
 }
 }

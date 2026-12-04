@@ -6,6 +6,7 @@
 #include <udho/manifold/fwd.h>
 #include <udho/manifold/transition.h>
 #include <udho/net/detail.h>
+#include <udho/net/connection.h>
 #include <udho/logging/macros.h>
 #include <udho/exceptions/exceptions.h>
 #include <udho/utils/misc.h>
@@ -27,16 +28,17 @@ namespace manifold{
  *
  * @tparam LabelT The pipeline label type
  */
-template <typename LabelT, typename StreamT>
-struct basic_flow: public std::enable_shared_from_this<basic_flow<LabelT, StreamT>>, detail::transitioner<LabelT, StreamT, basic_runtime<LabelT, StreamT>::Count, 0>{
+template <typename LabelT, typename ChannelT>
+struct basic_flow: public std::enable_shared_from_this<basic_flow<LabelT, ChannelT>>, detail::transitioner<LabelT, ChannelT, basic_runtime<LabelT, ChannelT>::Count, 0>{
     using label_type        = LabelT;
-    using stream_type       = StreamT;
+    using channel_type      = ChannelT;
+    using connection_type   = udho::net::connection<channel_type>;
     using sketch_type       = sketch<label_type>;
-    using runtime_type      = basic_runtime<label_type, stream_type>;
+    using runtime_type      = basic_runtime<label_type, ChannelT>;
     using composition_type  = typename sketch_type::composition_type;
     using order_type        = typename sketch_type::order_type;
     using configs_type      = typename composition_type::configs_type;
-    using terminal_type     = udho::manifold::basic_terminal<label_type, stream_type>;
+    using terminal_type     = udho::manifold::basic_terminal<label_type, ChannelT>;
 
     static constexpr std::size_t Count = runtime_type::Count;
 
@@ -50,7 +52,7 @@ struct basic_flow: public std::enable_shared_from_this<basic_flow<LabelT, Stream
 
     /// @name Pipeline sompletion callback
     /// @{
-    using pre_callback_type         = std::function<void (const basic_flow<LabelT, StreamT>&, bool)>;
+    using pre_callback_type         = std::function<void (const basic_flow<LabelT, ChannelT>&, bool)>;
     using pre_callbacks_list_type   = std::list<pre_callback_type>;
     using post_callback_type        = typename runtime_type::hook_type;
     /// @}
@@ -70,7 +72,7 @@ struct basic_flow: public std::enable_shared_from_this<basic_flow<LabelT, Stream
     friend struct transition;
 
     basic_flow() = delete;
-    basic_flow(const basic_flow<LabelT, StreamT>&) = delete;
+    basic_flow(const basic_flow<LabelT, ChannelT>&) = delete;
     basic_flow(basic_flow&&) = delete;
 
     std::size_t id() const { return _id; }
@@ -90,7 +92,7 @@ struct basic_flow: public std::enable_shared_from_this<basic_flow<LabelT, Stream
      */
     template <int Stage, typename... Args>
     void apply(pipeline_at<Stage>& p, configs_type& config, Args&&... args){
-        detail::transitioner<LabelT, StreamT, udho::manifold::basic_runtime<LabelT, StreamT>::Count, Stage>::apply(*this, p, config, std::forward<Args>(args)...);
+        detail::transitioner<LabelT, ChannelT, udho::manifold::basic_runtime<LabelT, ChannelT>::Count, Stage>::apply(*this, p, config, std::forward<Args>(args)...);
     }
 
     /**
@@ -107,7 +109,7 @@ struct basic_flow: public std::enable_shared_from_this<basic_flow<LabelT, Stream
         namespace p = udho::logging::params;
         UDHO_LOG_INFO("manifold::flow", "Flow starts", p::flow_id(id()));
 
-        _root_pipeline(*this, _stream, std::forward<Args>(args)...);
+        _root_pipeline(*this, _connection, std::forward<Args>(args)...);
     }
 
     /**
@@ -121,7 +123,7 @@ struct basic_flow: public std::enable_shared_from_this<basic_flow<LabelT, Stream
      * @param args Arguments to forward to pipeline stages
      */
     template <typename... Args>
-    void start(boost::asio::io_context& io, Args&&... args) { _root_pipeline(io, *this, _stream, std::forward<Args>(args)...); }
+    void start(boost::asio::io_context& io, Args&&... args) { _root_pipeline(io, *this, _connection, std::forward<Args>(args)...); }
 
     /**
      * @brief reenter determines whether to restart the flow or not after successful evaluation
@@ -170,7 +172,7 @@ struct basic_flow: public std::enable_shared_from_this<basic_flow<LabelT, Stream
      * @brief Communicate the errors originating from the usercode to the terminal.
      *
      * @note call originates from usercode running inside the slots that are bound to the url patterns
-     *       delivered through the ostream. The terminal creates a 500 Internal server Error response
+     *       delivered through the oconnection. The terminal creates a 500 Internal server Error response
      *       with the error message and the stack trace.
      *
      * @note When in production the terminal should behave differently and instead of showing this error
@@ -209,9 +211,10 @@ struct basic_flow: public std::enable_shared_from_this<basic_flow<LabelT, Stream
 
     const configs_type& baseline() const { return _runtime.baseline(); }
     const journal_type& journal() const { return _root_pipeline.journal(); }
+    journal_type release_journal() { return _root_pipeline.release_journal(); }
 
-    stream_type& stream() { return _stream; }
-    const stream_type& stream() const { return _stream; }
+    connection_type& connection() { return _connection; }
+    const connection_type& connection() const { return _connection; }
 
 private:
 
@@ -231,17 +234,20 @@ private:
      * @brief Finalizes the current request and optionally keeps the flow alive for reentry
      *
      * Invokes pre-termination callbacks and, if `reenter == false`, asks the runtime to
-     * terminate the stream and dispose of the flow.
+     * unlink the flow. The connection owner is notified after unlinking and remains
+     * responsible for terminating the borrowed connection.
      *
      * @param reenter If true, the flow remains tracked and is expected to be restarted
      *                via the finish pipeline restart path. If false, disposal begins.
      *
      * @note This function does not itself restart the pipeline. Restart is performed by
      *       the finish pipeline (stage Count) or by flow::error() on failure.
+     * @warning if reenter is false then this is deleted synchronously after the runtime
+     *          disposes of the flow. Do not access `this` after calling terminate(false).
      */
     void terminate(bool reenter) {
         namespace p = udho::logging::params;
-        UDHO_LOG_INFO("manifold::flow", reenter ? "Reentering" : "Terminating", p::flow_id(id()), p::socket_id(udho::utils::misc::native_handle(_stream)));
+        UDHO_LOG_INFO("manifold::flow", reenter ? "Reentering" : "Terminating", p::flow_id(id()), p::socket_id(udho::utils::misc::native_handle(_connection)));
 
         if(!_callbacks_pre.empty()){
             try{
@@ -250,16 +256,35 @@ private:
                 }
             } catch(const std::exception& ex) {
                 // std::cout << "Exception thrown from pre terminate callback: " << ex.what() << std::endl;
-                UDHO_LOG_ERROR("manifold::flow", "Exception thrown from pre terminate callback", p::flow_id(id()), p::socket_id(udho::utils::misc::native_handle(_stream)), p::exception(ex.what()));
+                UDHO_LOG_ERROR("manifold::flow", "Exception thrown from pre terminate callback", p::flow_id(id()), p::socket_id(udho::utils::misc::native_handle(_connection)), p::exception(ex.what()));
             }
         }
 
         if(!reenter) _runtime.dispose(*this);
     }
 
+    void migrate() {
+        namespace p = udho::logging::params;
+        UDHO_LOG_INFO("manifold::flow", "Migrating", p::flow_id(id()), p::socket_id(udho::utils::misc::native_handle(_connection)));
+
+        if(!_callbacks_pre.empty()){
+            try{
+                for(pre_callback_type& callback: _callbacks_pre) {
+                    callback(*this, false);
+                }
+            } catch(const std::exception& ex) {
+                // std::cout << "Exception thrown from pre terminate callback: " << ex.what() << std::endl;
+                UDHO_LOG_ERROR("manifold::flow", "Exception thrown from pre terminate callback", p::flow_id(id()), p::socket_id(udho::utils::misc::native_handle(_connection)), p::exception(ex.what()));
+            }
+        }
+
+        _runtime.migrate(*this);
+    }
+
+
 public:
 
-    basic_flow(runtime_type& runtime, stream_type&& stream): basic_flow(runtime, runtime.composition(), runtime.baseline(), std::forward<stream_type>(stream)) {}
+    basic_flow(runtime_type& runtime, connection_type& connection): basic_flow(runtime, runtime.composition(), runtime.baseline(), connection) {}
 
 private:
 
@@ -269,10 +294,10 @@ private:
      * @param runtime Reference to the managing runtime
      * @param composition Reference to the component composition
      * @param baseline Reference to baseline configuration
-     * @param stream Output stream owned by the flow
+     * @param connection connection borrowed from its connection owner
      */
-    basic_flow(runtime_type& runtime, composition_type& composition, configs_type& baseline, stream_type&& stream)
-        : _runtime(runtime), _stream(std::move(stream)), _id(_counter++)
+    basic_flow(runtime_type& runtime, composition_type& composition, configs_type& baseline, connection_type& connection)
+        : _runtime(runtime), _connection(connection), _id(_counter++)
         , _root_pipeline(composition, baseline, _id)
         , _finish_pipeline(_root_pipeline.template at<Count>())
         , _terminal(_root_pipeline.composition(), _root_pipeline.configs(), _root_pipeline.journal())
@@ -280,9 +305,9 @@ private:
 
 private:
     runtime_type&           _runtime;
-    stream_type             _stream;
+    connection_type&        _connection;
     std::size_t             _id;
-    // Reader and writer completion paths are not currently serialized by one flow strand.
+    // TODO: Reader and writer completion paths are not currently serialized by one flow strand.
     start_pipeline_type     _root_pipeline;
     finish_pipeline_type&   _finish_pipeline;
     pre_callbacks_list_type _callbacks_pre;
@@ -290,8 +315,8 @@ private:
     static std::size_t      _counter;
 };
 
-template <typename LabelT, typename StreamT>
-std::size_t basic_flow<LabelT, StreamT>::_counter = 0;
+template <typename LabelT, typename ConnectionT>
+std::size_t basic_flow<LabelT, ConnectionT>::_counter = 0;
 
 /**
  * @}

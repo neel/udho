@@ -348,6 +348,7 @@ struct pipeline<CompositionT, OrderT, Count, -1> {
      * @return Const reference to the complete journal
      */
     const full_journal_type& journal() const { return _journal; }
+    full_journal_type release_journal() { return std::move(_journal); }
     /// @}
 
     /**

@@ -26,7 +26,7 @@ int main(int argc, char** argv) {
     store.assets().base("assets");
     udho::view::resources::blobs::setup(store, "planets");
 
-    udho::www::http::transport transport(control.ipv4());
+    udho::www::http::channel transport(control.ipv4());
     auto server = control.prepare<framework_type>(transport, store, planets::urls());
     server.run(io);
 

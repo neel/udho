@@ -94,7 +94,7 @@ using namespace udho::manifold;
 
 namespace callbacks{
 
-using stream_type      = boost::beast::test::stream;
+using stream_type      = udho::net::connections::testing;
 void chunk3(udho::www::context<> context){
     context << "Chunk 3 (Final)";
     context.finish();
@@ -289,7 +289,7 @@ TEST_CASE("Lua Context Interop", "[view][lua][context][interop]") {
         resource_store_proxy.assets()
     );
 
-    using stream_type = udho::net::test_ostream;;
+    using stream_type = udho::net::ostreams::testing;
 
     auto connection_component = udho::www::components::connection(router.table().summary());
     auto handler_component  = udho::www::components::basic_handler<callbacks::stream_type>(connection_component.responses());
@@ -312,15 +312,14 @@ TEST_CASE("Lua Context Interop", "[view][lua][context][interop]") {
     journal_type journal;
 
     auto portal = udho::manifold::portal(composition, configs, journal);
-    boost::beast::test::stream stream_in(io);
-    boost::beast::test::stream stream_out(io);
-    stream_in.connect(stream_out);
+    udho::net::channels::testing channel;
+    udho::net::connections::testing connection(io, channel);
 
-    stream_type stream(stream_in,
-       [&](boost::system::error_code ec, std::size_t) {
+    stream_type stream(connection,
+       [&](boost::system::error_code ec, std::size_t, bool) {
            CHECK_FALSE(ec);
        },
-       [&](udho::net::test_ostream& s){
+       [&](udho::net::ostreams::testing& s){
            s.finish();
        }
     );

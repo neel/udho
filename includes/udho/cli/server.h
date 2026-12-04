@@ -12,6 +12,7 @@
 #include <udho/cli/control.h>
 #include <udho/cli/termination.h>
 #include <udho/net/listener.h>
+#include <udho/net/supervisor.h>
 #include <udho/url/router.h>
 #include <udho/view/resources/store.h>
 #include <udho/www/framework.h>
@@ -42,15 +43,16 @@ class server{
     using cstore_type       = typename StoreT::const_store_type;
     using router_type       = typename detail::router_for<UrlsT>::type;
     using label_type        = typename FrameworkT::label_type;
-    using stream_type       = typename label_type::stream_type;
-    using framework_type    = udho::www::runtime_generator<label_type, stream_type, router_type>;
+    // using stream_type       = typename label_type::stream_type;
+    using framework_type    = udho::www::runtime_generator<label_type, router_type>;
     using runtime_type      = typename framework_type::runtime_type;
     using channel_type      = ChannelT;
-    using transport_type    = typename channel_type::transport_type;
-    using listener_type     = udho::net::basic_listener<transport_type, runtime_type>;
+    using connection_type   = udho::net::connection<channel_type>;
+    using supervisor_type   = udho::net::basic_supervisor<runtime_type>;
+    using listener_type     = udho::net::basic_listener<supervisor_type>;
     using endpoint_type     = typename channel_type::endpoint_type;
 
-    static_assert(std::is_same<stream_type, typename channel_type::stream_type>::value, "Framework label stream must match channel stream");
+    // static_assert(std::is_same<stream_type, typename channel_type::stream_type>::value, "Framework label stream must match channel stream");
 
 public:
     server(const server&) = delete;
@@ -69,7 +71,8 @@ public:
             }
             std::cout << " ● " << "Server running on " << endpoint << std::endl;
         };
-        _listener.emplace(io, _runtime, _channel);
+        _supervisor.emplace(io, _channel, _runtime);
+        _listener.emplace(*_supervisor);
         _listener->start(std::move(report));
         udho::cli::termination terminator(io);
         terminator.async_wait([this](int) { shutdown(); });
@@ -79,11 +82,11 @@ public:
 private:
     friend class control;
 
-    void shutdown() {
+    void shutdown(bool abort = false) {
         if(!_listener) return;
         std::cout << std::endl << " ● " << "Stopping listener \t";
         std::cout.flush();
-        _listener->stop();
+        _listener->stop(abort);
         std::cout << "done" << std::endl;
     }
 
@@ -96,12 +99,13 @@ private:
         , _runtime(_framework.runtime(_cstore, std::forward<Components>(components)...))
     {}
 
-    control& _control;
-    channel_type& _channel;
-    cstore_type _cstore;
-    framework_type _framework;
-    runtime_type _runtime;
-    std::optional<listener_type> _listener;
+    control&                        _control;
+    channel_type&                   _channel;
+    cstore_type                     _cstore;
+    framework_type                  _framework;
+    runtime_type                    _runtime;
+    std::optional<supervisor_type>  _supervisor;
+    std::optional<listener_type>    _listener;
 };
 
 }

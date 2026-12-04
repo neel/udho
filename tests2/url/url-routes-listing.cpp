@@ -3,6 +3,7 @@
 #include <iostream>
 
 #include <udho/net/listener.h>
+#include <udho/net/supervisor.h>
 #include <udho/net/protocols/protocols.h>
 #include <udho/net/common.h>
 #include <udho/manifold/fabric.h>
@@ -228,7 +229,9 @@ TEST_CASE("URL routes listing", "[url][routing][listing]") {
     lua.bind(udho::view::data::type<std::decay_t<decltype(runtime)>::portal_type>{});
     lua.bind(udho::view::data::type<std::decay_t<decltype(runtime)>::context_type>{});
 
-    auto listener  = udho::net::plain_listener(service, runtime, {boost::asio::ip::tcp::v4(), 9000});
+    udho::www::http::channel channel({boost::asio::ip::tcp::v4(), 9000});
+    auto supervisor = udho::net::supervisor(service, channel, runtime);
+    auto listener   = udho::net::listener(supervisor);
 
     listener.start();
 

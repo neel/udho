@@ -25,28 +25,28 @@ namespace h11{
 /**
  * @brief Performs one asynchronous HTTP/1.1 header write.
  * @tparam Handler Completion handler type.
- * @tparam StreamT Asynchronous stream type.
+ * @tparam ConnectionT Asynchronous connection type.
  */
-template <typename Handler, typename StreamT>
-struct writer_internal: public std::enable_shared_from_this<writer_internal<Handler, StreamT>>{
-    using self_type             = writer_internal<Handler, StreamT>;
+template <typename Handler, typename ConnectionT>
+struct writer_internal: public std::enable_shared_from_this<writer_internal<Handler, ConnectionT>>{
+    using self_type             = writer_internal<Handler, ConnectionT>;
     using handler_type          = std::function<void (boost::system::error_code, std::size_t)>;
     using response_headers_type = boost::beast::http::header<false, boost::beast::http::fields>;
     using response_type         = boost::beast::http::response<boost::beast::http::empty_body>;
     using serializer_type       = boost::beast::http::response_serializer<boost::beast::http::empty_body>;
-    using stream_type           = StreamT;
-    using strand_type           = boost::asio::strand<typename stream_type::executor_type>;
+    using connection_type       = ConnectionT;
+    using strand_type           = boost::asio::strand<typename connection_type::executor_type>;
 
     /**
      * @brief Construct an asynchronous header write operation.
      * @param io I/O context used to dispatch completion.
      * @param strand Strand on which completion is invoked.
      * @param headers Response headers to write.
-     * @param stream Destination stream.
+     * @param connection Destination connection.
      * @param handler Completion handler.
      */
-    explicit writer_internal(boost::asio::io_context& io, strand_type& strand, const response_headers_type& headers, stream_type& stream, Handler&& handler)
-        : _io(io), _strand(strand), _headers(headers), _response(_headers), _serializer(_response), _stream(stream), _handler(std::move(handler)) {}
+    explicit writer_internal(boost::asio::io_context& io, strand_type& strand, const response_headers_type& headers, connection_type& connection, Handler&& handler)
+        : _io(io), _strand(strand), _headers(headers), _response(_headers), _serializer(_response), _connection(connection), _handler(std::move(handler)) {}
     /** @brief Copying an active write operation is disabled. */
     writer_internal(const writer_internal&) = delete;
     /** @brief Destroy the write operation. */
@@ -55,7 +55,7 @@ struct writer_internal: public std::enable_shared_from_this<writer_internal<Hand
     /** @brief Start writing the response headers. */
     void start() {
         boost::beast::http::async_write_header(
-            _stream, _serializer,
+            _connection, _serializer,
             std::bind(&self_type::finished, shared_from_this(), std::placeholders::_1, std::placeholders::_2)
         );
     }
@@ -89,29 +89,29 @@ private:
     const response_headers_type&    _headers;
     response_type                   _response;
     serializer_type                 _serializer;
-    stream_type&                    _stream;
+    connection_type&                _connection;
     handler_type                    _handler;
 };
 
 /**
  * @brief Starts asynchronous HTTP/1.1 response header writes.
- * @tparam StreamT Asynchronous stream type.
+ * @tparam ConnectionT Asynchronous connection type.
  */
-template <typename StreamT>
+template <typename ConnectionT>
 struct writer{
     using handler_type          = std::function<void (boost::system::error_code, std::size_t)>;
     using response_headers_type = boost::beast::http::header<false, boost::beast::http::fields>;
     using response_type         = boost::beast::http::response<boost::beast::http::empty_body>;
     using serializer_type       = boost::beast::http::response_serializer<boost::beast::http::empty_body>;
-    using stream_type           = StreamT;
-    using strand_type           = boost::asio::strand<typename stream_type::executor_type>;
+    using connection_type       = ConnectionT;
+    using strand_type           = boost::asio::strand<typename connection_type::executor_type>;
 
     /**
-     * @brief Construct a writer for a response and stream.
+     * @brief Construct a writer for a response and connection.
      * @param headers Response whose headers will be written.
-     * @param stream Destination stream.
+     * @param connection Destination connection.
      */
-    explicit writer(const response_type& headers, stream_type& stream): _headers(headers), _stream(stream) {}
+    explicit writer(const response_type& headers, connection_type& connection): _headers(headers), _connection(connection) {}
     /** @brief Copying a writer is disabled. */
     writer(const writer&) = delete;
     /** @brief Destroy the writer. */
@@ -127,8 +127,8 @@ struct writer{
      */
     template <typename Handler>
     void operator()(boost::asio::io_context& io, strand_type& strand_write, strand_type& strand_finished, Handler&& handler){
-        using internal_writer_type = h11::writer_internal<Handler, stream_type>;
-        auto internal_writer = std::make_shared<internal_writer_type>(io, strand_finished, _headers, _stream, std::move(handler));
+        using internal_writer_type = h11::writer_internal<Handler, connection_type>;
+        auto internal_writer = std::make_shared<internal_writer_type>(io, strand_finished, _headers, _connection, std::move(handler));
         boost::asio::dispatch(io,
                               boost::asio::bind_executor(
                                   strand_write,
@@ -139,7 +139,7 @@ struct writer{
 
 private:
     const response_type& _headers;
-    stream_type&         _stream;
+    connection_type&     _connection;
 };
 
 /** @} */

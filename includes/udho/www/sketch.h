@@ -29,23 +29,26 @@ namespace manifold {
  * cookies component, resources component, and any extra components appended to
  * the label.
  *
- * @tparam StreamT Stream type used by the runtime.
+ * @tparam TransportT Stream type used by the runtime.
  * @tparam Bridges View-data bridge types exposed through the resources component.
  * @tparam ExtraComponents Extra components appended to the label.
  *
  * @ingroup DoxyG_www
  */
-template <typename StreamT, typename... Bridges, typename... ExtraComponents>
-struct sketch<www::basic_label<StreamT, www::tags::minimal<Bridges...>, ExtraComponents...>>{
-    // using www_type = www::basic_label<StreamT, www::tags::minimal<Bridges...>, ExtraComponents...>;
+template <typename TransportT, typename... Bridges, typename... ExtraComponents>
+struct sketch<www::basic_label<TransportT, www::tags::minimal<Bridges...>, ExtraComponents...>>{
+    // using www_type = www::basic_label<TransportT, www::tags::minimal<Bridges...>, ExtraComponents...>;
 
-    using stream_type = StreamT;
+    using transport_type  = TransportT;
+    using channel_type    = udho::net::channel<transport_type>;
+    using connection_type = udho::net::connection<channel_type>;
+    // using stream_type     = typename connection_type::stream_type;
 
     using composition_type = udho::manifold::composition<
-        udho::www::components::basic_handler<StreamT>,
+        udho::www::components::basic_handler<connection_type>,
         udho::www::components::connection,
         udho::www::components::db::pg<>,
-        udho::www::components::protocols::http<stream_type>,
+        udho::www::components::protocols::http<connection_type>,
         udho::www::components::request,
         udho::www::components::navigators::pretty,
         udho::www::components::cookies,
@@ -73,7 +76,7 @@ struct sketch<www::basic_label<StreamT, www::tags::minimal<Bridges...>, ExtraCom
  * composition adds `components::session<SessionStorageT, Mode>` before the
  * resources component.
  *
- * @tparam StreamT Stream type used by the runtime.
+ * @tparam TransportT Stream type used by the runtime.
  * @tparam SessionStorageT Session storage backend type.
  * @tparam Mode Session persistence mode.
  * @tparam Bridges View-data bridge types exposed through the resources component.
@@ -81,17 +84,21 @@ struct sketch<www::basic_label<StreamT, www::tags::minimal<Bridges...>, ExtraCom
  *
  * @ingroup DoxyG_www
  */
-template <typename StreamT, typename SessionStorageT, udho::session::modes Mode, typename... Bridges, typename... ExtraComponents>
-struct sketch<www::basic_label<StreamT, www::tags::statefulx<SessionStorageT, Mode, Bridges...>, ExtraComponents...>>{
-    // using www_type = www::basic_label<StreamT, www::tags::statefulx<SessionStorageT, Mode, Bridges...>, ExtraComponents...>;
+template <typename TransportT, typename SessionStorageT, udho::session::modes Mode, typename... Bridges, typename... ExtraComponents>
+struct sketch<www::basic_label<TransportT, www::tags::statefulx<SessionStorageT, Mode, Bridges...>, ExtraComponents...>>{
+    // using www_type = www::basic_label<TransportT, www::tags::statefulx<SessionStorageT, Mode, Bridges...>, ExtraComponents...>;
 
-    // using stream_type = StreamT;
+
+    using transport_type  = TransportT;
+    using channel_type    = udho::net::channel<transport_type>;
+    using connection_type = udho::net::connection<channel_type>;
+    // using stream_type = typename connection_type::stream_type;
 
     using composition_type = udho::manifold::composition<
-        udho::www::components::basic_handler<StreamT>,
+        udho::www::components::basic_handler<connection_type>,
         udho::www::components::connection,
         udho::www::components::db::pg<>,
-        udho::www::components::protocols::http<StreamT>,
+        udho::www::components::protocols::http<connection_type>,
         udho::www::components::request,
         udho::www::components::navigators::pretty,
         udho::www::components::cookies,

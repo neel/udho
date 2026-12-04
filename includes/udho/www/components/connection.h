@@ -34,9 +34,7 @@ public:
 
     static constexpr const udho::utils::string_view name = "connection";
 
-    explicit connection(const udho::url::summary::router& summary)
-        : _responses(summary)
-    {}
+    explicit connection(const udho::url::summary::router& summary): _responses(summary) {}
 
     connection(const connection&) = delete;
     connection& operator=(const connection&) = delete;
@@ -70,8 +68,7 @@ namespace manifold {
  * @brief Action-facing access to stream-neutral WWW connection facilities.
  */
 template <typename JournalT>
-struct accessor<udho::www::components::connection, JournalT>
-    : basic_accessor<udho::www::components::connection, JournalT> {
+struct accessor<udho::www::components::connection, JournalT>: basic_accessor<udho::www::components::connection, JournalT> {
     using basic_accessor_type = basic_accessor<udho::www::components::connection, JournalT>;
     using component_type      = udho::www::components::connection;
     using hook_type           = typename component_type::hook_type;

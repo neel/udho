@@ -54,9 +54,9 @@ namespace h11{
  *
  * @plantumlfile h11_chunked.puml ["Chunk parsing state machine"]
  */
-template <typename Buffer, typename StreamT>
-struct body_reader: std::enable_shared_from_this<body_reader<Buffer, StreamT>> {
-    using stream_type            = StreamT;
+template <typename Buffer, typename ConnectionT>
+struct body_reader: std::enable_shared_from_this<body_reader<Buffer, ConnectionT>> {
+    using connection_type        = ConnectionT;
     using buffer_type            = Buffer;
     using http_request_type      = boost::beast::http::header<true, boost::beast::http::fields>;
     using timer_type             = boost::asio::steady_timer;
@@ -70,11 +70,11 @@ struct body_reader: std::enable_shared_from_this<body_reader<Buffer, StreamT>> {
     /**
      * @brief Construct a body reader.
      * @param request          The HTTP request headers (used to determine content type, length, etc.).
-     * @param stream           The underlying stream (must outlive the reader).
+     * @param connection           The underlying connection (must outlive the reader).
      * @param config           Parser configuration (timeout, size limits, upload storage policy).
      */
-    body_reader(const request_type& request, stream_type& stream, const config_type& config)
-        : _request(request), _stream(stream), _config(config) , _finished(false), _timer(_stream.get_executor()), _bytes_consumed(0), _bytes_received(0), _multipart(_result.form(), _config) {}
+    body_reader(const request_type& request, connection_type& connection, const config_type& config)
+        : _request(request), _connection(connection), _config(config) , _finished(false), _timer(_connection.get_executor()), _bytes_consumed(0), _bytes_received(0), _multipart(_result.form(), _config) {}
 
     /**
      * @brief start reading body
@@ -181,7 +181,7 @@ struct body_reader: std::enable_shared_from_this<body_reader<Buffer, StreamT>> {
     bool is_finished() const { return _finished; }
 
     /// @return A shared pointer to this object (used internally for async lifetimes).
-    std::shared_ptr<body_reader> self() { return std::enable_shared_from_this<body_reader<Buffer, StreamT>>::shared_from_this(); }
+    std::shared_ptr<body_reader> self() { return std::enable_shared_from_this<body_reader<Buffer, ConnectionT>>::shared_from_this(); }
 
     /**
      * @brief release the results obtained from the parser.
@@ -235,7 +235,7 @@ private:
             return;
         }
         boost::asio::async_read(
-            _stream, boost::beast::buffer_ref(target_buffer()), boost::asio::transfer_exactly(pending_size),
+            _connection, boost::beast::buffer_ref(target_buffer()), boost::asio::transfer_exactly(pending_size),
             [self = self(), handler = std::move(handler), this, urlencoded](boost::system::error_code ec, std::size_t bytes_transferred) mutable {
                 _bytes_received += bytes_transferred;
                 if(ec) {
@@ -340,7 +340,7 @@ private:
 
         std::size_t remaining    = content_length - _bytes_received;
         std::size_t mbuffer_size = std::min<std::size_t>(256, remaining);
-        std::size_t available    = udho::utils::misc::detail::stream_available<stream_type>::apply(_stream);
+        std::size_t available    = _connection.available();
 
         if (available > 0)
             mbuffer_size = std::min(mbuffer_size, available);
@@ -352,7 +352,7 @@ private:
 
         auto mutable_buffer = buffer.prepare(mbuffer_size);
 
-        _stream.async_read_some(mutable_buffer,
+        _connection.async_read_some(mutable_buffer,
             [self = self(), handler = std::move(handler), &buffer, this, content_length](boost::system::error_code ec, std::size_t bytes_transferred) mutable {
                 buffer.commit(bytes_transferred);
                 if (ec) {
@@ -395,7 +395,7 @@ private:
     template <typename Handler>
     void read_chunk_header(Handler&& handler, bool is_multipart, bool urlencoded){
         boost::asio::async_read_until(
-            _stream, boost::beast::buffer_ref(_buffer), "\r\n",
+            _connection, boost::beast::buffer_ref(_buffer), "\r\n",
             [this, self = self(), handler = std::move(handler), is_multipart, urlencoded](boost::system::error_code error, std::size_t bytes_transferred) mutable {
                 if(error) {
                     finished(std::move(handler), error, _bytes_consumed);
@@ -460,7 +460,7 @@ private:
         std::size_t bytes_expecting = (bytes_stored < bytes_needed) ? (bytes_needed - bytes_stored) : 0;
 
         boost::asio::async_read(
-            _stream, boost::beast::buffer_ref(_buffer), boost::asio::transfer_exactly(bytes_expecting), // trailing \r\n
+            _connection, boost::beast::buffer_ref(_buffer), boost::asio::transfer_exactly(bytes_expecting), // trailing \r\n
             [this, self = self(), chunk_size, handler = std::move(handler), is_multipart, urlencoded](boost::system::error_code error, std::size_t bytes_transferred) mutable {
                 if(error) {
                     finished(std::move(handler), error, _bytes_consumed);
@@ -525,7 +525,7 @@ private:
     template <typename Handler>
     void read_chunk_trailers(Handler&& handler, bool urlencoded){
         boost::asio::async_read_until(
-            _stream, boost::beast::buffer_ref(_buffer), "\r\n",
+            _connection, boost::beast::buffer_ref(_buffer), "\r\n",
             [this, self = self(), handler = std::move(handler), urlencoded](boost::system::error_code ec, std::size_t bytes_transferred) mutable {
                 if(ec) {
                     finished(std::move(handler), ec, _bytes_consumed);
@@ -629,7 +629,7 @@ private:
 
     /// Timeout handler: forcibly terminates the stream.
     void _timeout(){
-        udho::utils::misc::detail::stream_termination<StreamT>::apply(_stream);
+        _connection.abort();
     }
 
 private:
@@ -652,7 +652,7 @@ private:
     }
 private:
     const request_type&         _request;
-    stream_type&                _stream;
+    connection_type&            _connection;
     config_type                 _config;
     boost::beast::flat_buffer   _buffer;
     bool                        _finished;

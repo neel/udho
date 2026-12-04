@@ -29,12 +29,14 @@ static constexpr const std::size_t route_locator_stage = udho::www::feature::loc
  *
  * @ingroup DoxyG_www
  */
-template <typename StreamT, typename Tag, typename... ExtraComponents>
-struct default_transition<www::basic_label<StreamT, Tag, ExtraComponents...>, StreamT, route_locator_stage>{
-    using label_type             = www::basic_label<StreamT, Tag, ExtraComponents...>;
-    using stream_type            = StreamT;
+template <typename TransportT, typename Tag, typename... ExtraComponents>
+struct default_transition<www::basic_label<TransportT, Tag, ExtraComponents...>, udho::net::channel<TransportT>, route_locator_stage>{
+    using label_type             = www::basic_label<TransportT, Tag, ExtraComponents...>;
+    using transport_type         = TransportT;
+    using channel_type           = udho::net::channel<transport_type>;
+    using connection_type        = udho::net::connection<channel_type>;
     using sketch_type            = sketch<label_type>;
-    using runtime_type           = basic_runtime<label_type, stream_type>;
+    using runtime_type           = basic_runtime<label_type, channel_type>;
     using flow_type              = typename runtime_type::flow_type;
     using composition_type       = typename runtime_type::composition_type;
     using journal_type           = typename flow_type::journal_type;
@@ -54,11 +56,11 @@ struct default_transition<www::basic_label<StreamT, Tag, ExtraComponents...>, St
      * @param flow Flow being processed.
      * @param p Current pipeline stage.
      * @param config Configuration object supplied by the transition protocol.
-     * @param stream Active stream.
+     * @param connection Active connection.
      * @param args Additional runtime arguments.
      */
     template <typename... Args>
-    static void apply(flow_type& flow, pipeline_type& p, configs_type& config, stream_type& stream, Args&&... args) {
+    static void apply(flow_type& flow, pipeline_type& p, configs_type& config, connection_type& connection, Args&&... args) {
         // { essentials
         composition_type& composition = p.composition();
         const journal_type& journal   = p.journal();
@@ -102,7 +104,7 @@ struct default_transition<www::basic_label<StreamT, Tag, ExtraComponents...>, St
             router.reconfigure_for(route_index, configs);
         }
         // }
-        p.next(flow, stream, std::forward<Args>(args)...);
+        p.next(flow, connection, std::forward<Args>(args)...);
     }
 };
 
@@ -121,12 +123,14 @@ struct default_transition<www::basic_label<StreamT, Tag, ExtraComponents...>, St
  * @ingroup DoxyG_www
  */
 static constexpr const std::size_t action_transition_stage = 2;
-template <typename StreamT, typename Tag, typename... ExtraComponents>
-struct default_transition<www::basic_label<StreamT, Tag, ExtraComponents...>, StreamT, action_transition_stage>{
-    using label_type             = www::basic_label<StreamT, Tag, ExtraComponents...>;
-    using stream_type            = StreamT;
+template <typename TransportT, typename Tag, typename... ExtraComponents>
+struct default_transition<www::basic_label<TransportT, Tag, ExtraComponents...>, udho::net::channel<TransportT>, action_transition_stage>{
+    using label_type             = www::basic_label<TransportT, Tag, ExtraComponents...>;
+    using transport_type         = TransportT;
+    using channel_type           = udho::net::channel<transport_type>;
+    using connection_type        = udho::net::connection<channel_type>;
     using sketch_type            = sketch<label_type>;
-    using runtime_type           = basic_runtime<label_type, stream_type>;
+    using runtime_type           = basic_runtime<label_type, channel_type>;
     using flow_type              = typename runtime_type::flow_type;
     using composition_type       = typename runtime_type::composition_type;
     using journal_type           = typename flow_type::journal_type;
@@ -148,11 +152,11 @@ struct default_transition<www::basic_label<StreamT, Tag, ExtraComponents...>, St
      * @param flow Flow being processed.
      * @param p Current pipeline stage.
      * @param config Configuration object supplied by the transition protocol.
-     * @param stream Active stream.
+     * @param connection Active connection.
      * @param args Additional runtime arguments.
      */
     template <typename... Args>
-    static void apply(flow_type& flow, pipeline_type& p, configs_type& config, stream_type& stream, Args&&... args) {
+    static void apply(flow_type& flow, pipeline_type& p, configs_type& config, connection_type& connection, Args&&... args) {
         // { essentials
         composition_type& composition = p.composition();
         const journal_type& journal   = p.journal();
@@ -160,36 +164,42 @@ struct default_transition<www::basic_label<StreamT, Tag, ExtraComponents...>, St
         // }
 
         // { add finish lambda to handler component
-        using handler_type = udho::www::components::basic_handler<StreamT>;
-        using ostream_type = udho::net::basic_ostream<StreamT>;
+        using handler_type = udho::www::components::basic_handler<connection_type>;
+        using ostream_type = udho::net::basic_ostream<connection_type>;
 
         auto args_tuple = std::forward_as_tuple(std::forward<Args>(args)...);
-        auto lambda = [&p, &stream, &flow, args_tuple = std::move(args_tuple)](boost::system::error_code error, std::size_t bytes_written) {
+        auto lambda = [&p, &connection, &flow, args_tuple = std::move(args_tuple)](boost::system::error_code error, std::size_t bytes_written, bool migrate) {
+            namespace params = udho::logging::params;
             if(error) {
-                namespace params = udho::logging::params;
-                UDHO_LOG_INFO("www::transition2", "Aborted", params::flow_id(flow.id()), params::socket_id(udho::utils::misc::native_handle(stream)));
+                UDHO_LOG_INFO("www::transition2", "Aborted", params::flow_id(flow.id()), params::socket_id(connection.native_handle()));
 
                 flow.abort();
                 return;
             }
 
-            namespace params = udho::logging::params;
-            UDHO_LOG_INFO("udho::net::ostream", "Response finished", params::flow_id(flow.id()), params::socket_id(udho::utils::misc::native_handle(stream)));
+            if(migrate) {
+                UDHO_LOG_INFO("www::transition2", "Migrated", params::flow_id(flow.id()), params::socket_id(connection.native_handle()));
+
+                flow.migrate();
+                return;
+            }
+
+            UDHO_LOG_INFO("udho::net::ostream", "Response finished", params::flow_id(flow.id()), params::socket_id(connection.native_handle()));
 
             std::apply(
                 [&](auto&&... args) {
-                    p.next(flow, stream, std::forward<Args>(args)...);
+                    p.next(flow, connection, std::forward<Args>(args)...);
                 },
                 args_tuple
             );
         };
 
-        auto ex_lambda = [&flow, &stream, args_tuple = std::move(args_tuple)](ostream_type& ostream){
+        auto ex_lambda = [&flow, &connection, args_tuple = std::move(args_tuple)](ostream_type& ostream){
             if(ostream.has_exception()){
                 const udho::exceptions::captured& capex = ostream.exception();
                 std::apply(
                     [&](auto&&... args) {
-                        flow.user_error(capex, stream, std::forward<Args>(args)...);
+                        flow.user_error(capex, connection, std::forward<Args>(args)...);
                     },
                     args_tuple
                 );
@@ -199,7 +209,7 @@ struct default_transition<www::basic_label<StreamT, Tag, ExtraComponents...>, St
         };
 
         handler_type& handler = composition.template get<handler_type>().component();
-        ostream_type& ostream = handler.add(flow.id(), stream, std::move(lambda), std::move(ex_lambda));
+        ostream_type& ostream = handler.add(flow.id(), connection, std::move(lambda), std::move(ex_lambda));
         ostream.prepare();
         // }
 
@@ -221,7 +231,7 @@ struct default_transition<www::basic_label<StreamT, Tag, ExtraComponents...>, St
         // }
 
         namespace params = udho::logging::params;
-        UDHO_LOG_INFO("www::transition2", "Invoked", params::flow_id(flow.id()), params::uri(route_index.type() == udho::url::detail::route_index::type::registry ? res.path() : res.resource()), params::socket_id(udho::utils::misc::native_handle(stream)));
+        UDHO_LOG_INFO("www::transition2", "Invoked", params::flow_id(flow.id()), params::uri(route_index.type() == udho::url::detail::route_index::type::registry ? res.path() : res.resource()), params::socket_id(udho::utils::misc::native_handle(connection)));
 
         // { invoke action
         router.invoke_at(route_index, context);

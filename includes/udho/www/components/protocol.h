@@ -102,7 +102,7 @@ public:
             return false;
 
         namespace p = udho::logging::params;
-        UDHO_LOG_DEBUG("udho::www::components::protocol", "reader removed", p::flow_id(id), p::request_id("req"), p::socket_id(udho::utils::misc::native_handle(it->second->stream())));
+        UDHO_LOG_DEBUG("udho::www::components::protocol", "reader removed", p::flow_id(id), p::request_id("req"), p::socket_id(it->second->connection().native_handle()));
 
         _readers.erase(it);
         return true;

@@ -111,7 +111,7 @@ struct renderer_data {
 using namespace udho::www::components;
 using namespace udho::manifold;
 
-using stream_type = boost::beast::test::stream;
+using stream_type = udho::net::connections::testing;
 using handler_type = basic_handler<stream_type>;
 
 void unused_route(udho::www::context<> context) {
@@ -180,16 +180,16 @@ TEST_CASE("View layout renderer", "[view][layout][renderer]") {
     journal_type journal;
     auto portal = udho::manifold::portal(composition, configs, journal);
 
-    boost::beast::test::stream stream_in(io);
-    boost::beast::test::stream stream_out(io);
-    stream_in.connect(stream_out);
+    udho::net::channels::testing channel;
+    udho::net::connections::testing connection(io, channel);
+    auto& stream_out = connection.out();
 
-    udho::net::test_ostream stream(
-        stream_in,
-        [&](boost::system::error_code ec, std::size_t) {
+    udho::net::ostreams::testing stream(
+        connection,
+        [&](boost::system::error_code ec, std::size_t, bool) {
             CHECK_FALSE(ec);
         },
-        [&](udho::net::test_ostream& output) {
+        [&](udho::net::ostreams::testing& output) {
             output.finish();
         });
 

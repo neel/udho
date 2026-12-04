@@ -188,22 +188,20 @@ TEST_CASE("postgresql basic_activity with plain OZO SQL query", "[pg]") {
         CHECK(!fetch.canceled());
     }
 
-    using stream_type     = boost::beast::test::stream;
     SECTION("Using db::pg::activities"){
         bool fetched = false;
 
-        stream_type stream_in(io);
-        stream_type stream_out(io);
-        stream_in.connect(stream_out);
+        udho::net::channels::testing channel;
+        udho::net::connections::testing connection(io, channel);
 
         bool completed = false;
-        udho::net::test_ostream stream(stream_in,
-           [&](boost::system::error_code ec, std::size_t bytes_written) {
+        udho::net::ostreams::testing stream(connection,
+           [&](boost::system::error_code ec, std::size_t bytes_written, bool) {
                completed = true;
                CHECK_FALSE(ec);
                CHECK(bytes_written == 0);
            },
-           [&](udho::net::test_ostream& s){
+           [&](udho::net::ostreams::testing& s){
                 s.finish();
             }
         );
@@ -212,22 +210,22 @@ TEST_CASE("postgresql basic_activity with plain OZO SQL query", "[pg]") {
         auto start     = pg::start<OZOStrQCreateNoRes, OZOStrQTruncateNoRes, OZOStrQInsert1Res, OZOStrQSelectTupleRes, OZOStrQSelectStructRes, OZOStrQSelectStructRes2>::with(io, pool);
         auto create    = pg::after(start).perform<OZOStrQCreateNoRes>(start)
                             .if_failed(pg::on::failure(stream))
-                            .if_errored(pg::on::error<OZOStrQCreateNoRes, udho::net::test_ostream>(stream));
+                            .if_errored(pg::on::error<OZOStrQCreateNoRes, udho::net::ostreams::testing>(stream));
         auto truncate  = pg::after(create).perform<OZOStrQTruncateNoRes>(start)
                             .if_failed(pg::on::failure(stream))
-                            .if_errored(pg::on::error<OZOStrQTruncateNoRes, udho::net::test_ostream>(stream));
+                            .if_errored(pg::on::error<OZOStrQTruncateNoRes, udho::net::ostreams::testing>(stream));
         auto insert    = pg::after(truncate).perform<OZOStrQInsert1Res>(start)
                             .if_failed(pg::on::failure(stream))
-                            .if_errored(pg::on::error<OZOStrQInsert1Res, udho::net::test_ostream>(stream));
+                            .if_errored(pg::on::error<OZOStrQInsert1Res, udho::net::ostreams::testing>(stream));
         auto fetch     = pg::after(insert).perform<OZOStrQSelectTupleRes>(start)
                             .if_failed(pg::on::failure(stream))
-                            .if_errored(pg::on::error<OZOStrQSelectTupleRes, udho::net::test_ostream>(stream));
+                            .if_errored(pg::on::error<OZOStrQSelectTupleRes, udho::net::ostreams::testing>(stream));
         auto fetch2    = pg::after(insert).perform<OZOStrQSelectStructRes>(start)
                             .if_failed(pg::on::failure(stream))
-                            .if_errored(pg::on::error<OZOStrQSelectStructRes, udho::net::test_ostream>(stream));
+                            .if_errored(pg::on::error<OZOStrQSelectStructRes, udho::net::ostreams::testing>(stream));
         auto fetch3    = pg::after(insert).perform<OZOStrQSelectStructRes2>(start)
                             .if_failed(pg::on::failure(stream))
-                            .if_errored(pg::on::error<OZOStrQSelectStructRes2, udho::net::test_ostream>(stream));
+                            .if_errored(pg::on::error<OZOStrQSelectStructRes2, udho::net::ostreams::testing>(stream));
 
         pg::after(fetch, fetch2, fetch3).finish(start, [&stream, &fetched](const pg::data<OZOStrQInsert1Res, OZOStrQSelectTupleRes, OZOStrQSelectStructRes, OZOStrQSelectStructRes2>& d){
             auto student_id  = d.success<OZOStrQInsert1Res>();

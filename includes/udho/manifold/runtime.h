@@ -15,6 +15,8 @@
 #include <udho/logging/macros.h>
 #include <udho/utils/format.h>
 #include <udho/utils/misc.h>
+// #include <udho/fudu/runtime.h>
+#include <udho/net/connection.h>
 
 namespace udho{
 namespace manifold{
@@ -40,23 +42,26 @@ namespace manifold{
  *
  * @tparam LabelT The label type identifying the pipeline configuration
  */
-template <typename LabelT, typename StreamT>
+template <typename LabelT, typename ChannelT>
 struct basic_runtime{
     using label_type        = LabelT;
-    using stream_type       = StreamT;
+    using channel_type      = ChannelT;
+    using connection_type   = udho::net::connection<channel_type>;
     using sketch_type       = sketch<label_type>;
     using composition_type  = typename sketch_type::composition_type;
     using order_type        = typename sketch_type::order_type;
     using configs_type      = typename composition_type::configs_type;
     using hook_type         = std::function<void (std::size_t)>;
     using hooks_list_type   = std::list<hook_type>;
-    using flow_type         = basic_flow<label_type, stream_type>;
+    using flow_type         = basic_flow<label_type, channel_type>;
     using collection_type   = std::unordered_map<std::size_t, flow_type>;
     using hooks_assoc_type  = std::unordered_map<std::size_t, hooks_list_type>;
     using portal_type       = typename detail::get_portal_type<composition_type>::type;
     using context_type      = typename detail::get_context_for_portal<portal_type>::type;
+    // using fudu_runtime_type = udho::fudu::basic_runtime<label_type, channel_type>;
+    // using fudu_package_type = typename fudu_runtime_type::package_type;
 
-    friend struct basic_flow<label_type, stream_type>;
+    friend struct basic_flow<label_type, channel_type>;
 
     static constexpr std::size_t Count = detail::composition_max_stage<composition_type>::value +1;
 
@@ -67,6 +72,8 @@ struct basic_runtime{
     using start_pipeline_type  = pipeline_at<-1>;
     using finish_pipeline_type = pipeline_at<Count>;
     /// @}
+
+    using journal_type      = typename start_pipeline_type::full_journal_type;
 
     /**
      * @brief Constructs a runtime
@@ -79,10 +86,10 @@ struct basic_runtime{
     basic_runtime(basic_runtime&&) = delete;
     basic_runtime& operator=(basic_runtime&&) = delete;
 
-    basic_runtime(composition_type&& composition): _composition(std::move(composition)) {}
+    basic_runtime(composition_type&& composition): _composition(std::move(composition))/*, _fudu(_composition)*/ {}
 
     template <typename... Components>
-    basic_runtime(Components&&... components): _composition(composition_type::compose(std::forward<Components>(components)...)) {}
+    basic_runtime(Components&&... components): _composition(composition_type::compose(std::forward<Components>(components)...))/*, _fudu(_composition)*/ {}
 
     /// @name Composition Access
     /// @{
@@ -114,11 +121,11 @@ struct basic_runtime{
      * Creates a new flow instance associated with this runtime.
      * The flow is tracked internally until it completes.
      *
-     * @return Shared pointer to the new flow
+     * @return Reference to the new flow
      */
-    flow_type& spawn(stream_type&& stream) {
+    flow_type& spawn(connection_type& connection) {
         std::lock_guard<std::mutex> lock(_mutex);
-        auto pair = _flows.emplace(std::piecewise_construct, std::forward_as_tuple(flow_type::counter()), std::forward_as_tuple(*this, std::move(stream)));
+        auto pair = _flows.emplace(std::piecewise_construct, std::forward_as_tuple(flow_type::counter()), std::forward_as_tuple(*this, connection));
 
         if(!pair.second) {
             throw std::runtime_error("Failed to spawn new flow");
@@ -160,26 +167,17 @@ struct basic_runtime{
         }
     }
 
-private:
+public:
     /**
-     * @brief Asynchronously terminates a flow stream before removing the flow.
-     * @param flow Flow retained by this runtime until termination completes.
+     * @brief Removes a completed flow and notifies its owner.
+     * @param flow Flow whose borrowed stream remains owned by its connection.
      */
-    void dispose(flow_type& flow) {
-        const std::size_t flow_id = flow.id();
+    void dispose(flow_type& flow) { dispose(flow.id()); }
 
-        try {
-            udho::utils::misc::detail::stream_termination<stream_type>::async_apply(flow.stream(), [this, flow_id](boost::system::error_code error) {
-                disposed(flow_id, error);
-            });
-        } catch(const std::exception& ex) {
-            namespace p = udho::logging::params;
-            UDHO_LOG_ERROR("udho::manifold", "Failed to initiate stream termination", p::flow_id(flow_id), p::exception(ex.what()));
-            boost::system::error_code error = udho::utils::misc::detail::stream_termination<stream_type>::apply(flow.stream());
-            disposed(flow_id, error);
-        }
-    }
+    
+    void dispose(std::size_t flow_id) { unlink(flow_id); }
 
+private:
     void notify(std::size_t flow_id) {
         hooks_list_type callbacks;
 
@@ -203,7 +201,7 @@ private:
         }
     }
 
-    void disposed(std::size_t flow_id, boost::system::error_code error) {
+    void unlink(std::size_t flow_id, bool migrated = false) {
         {
             std::lock_guard<std::mutex> lock(_mutex);
             auto it = _flows.find(flow_id);
@@ -213,17 +211,32 @@ private:
             }
 
             namespace p = udho::logging::params;
-            if(error) {
-                UDHO_LOG_DEBUG("udho::manifold", "Stream terminated with error " + error.message(), p::flow_id(flow_id));
+            if(migrated) {
+                UDHO_LOG_TRACE("udho::manifold", "Flow migrated", p::flow_id(flow_id));
+                _hooks.erase(flow_id);
             } else {
-                UDHO_LOG_TRACE("udho::manifold", "Stream terminated", p::flow_id(flow_id));
+                UDHO_LOG_TRACE("udho::manifold", "Flow unlinked", p::flow_id(flow_id));
             }
 
             _flows.erase(it);
         }
 
-        notify(flow_id);
+        if(!migrated) notify(flow_id);
     }
+
+    void migrate(flow_type& flow) {
+        const std::size_t flow_id = flow.id();
+
+        configs_type configs = flow.configs();
+        journal_type journal = flow.release_journal();
+        connection_type& connection  = flow.connection();
+
+        // fudu_package_type package{std::move(configs), std::move(journal)};
+
+        // _fudu.spawn(flow_id, std::move(package), connection);
+        unlink(flow_id, true);
+    }
+
 
 private:
     composition_type   _composition;
@@ -233,6 +246,8 @@ private:
     hooks_assoc_type   _hooks;
     mutable std::mutex _mutex;
     // TODO Add a bounded TLS-shutdown policy and make stop() drain pending disposals before runtime destruction.
+private:
+    // fudu_runtime_type  _fudu;
 };
 
 /**

@@ -8,7 +8,9 @@
 
 #include <udho/url/url.h>
 #include <udho/www/www.h>
+#include <udho/net/connection.h>
 #include <udho/net/listener.h>
+#include <udho/net/supervisor.h>
 #include <udho/manifold/visualize.h>
 #include <udho/view/bridges/exceptions.h>
 #include <udho/view/tmpl/layout/layout.h>
@@ -23,7 +25,7 @@ namespace udho{
 namespace net{
 
 template <>
-struct basic_ostream_timeout<boost::beast::test::stream> {
+struct basic_ostream_timeout<udho::net::connection<udho::net::channels::testing>> {
     inline static constexpr auto value = std::chrono::milliseconds{20};
 };
 
@@ -326,6 +328,9 @@ namespace www_test_callbacks{
 }
 
 namespace www_test{
+    using test_channel_type    = udho::net::channels::testing;
+    using test_connection_type = udho::net::connections::testing;
+
     struct response {
         std::string body;
         std::size_t active_flows;
@@ -354,11 +359,12 @@ namespace www_test{
         auto runtime   = framework.runtime(resources);
 
         boost::beast::test::stream request_stream(io, request);
-        boost::beast::test::stream response_stream(io);
-        request_stream.connect(response_stream);
+        test_channel_type channel;
+        test_connection_type connection(io, channel, std::move(request_stream));
+        auto& response_stream = connection.out();
         response_stream.close();
 
-        auto& flow = runtime.spawn(std::move(request_stream));
+        auto& flow = runtime.spawn(connection);
         flow.start();
         io.run();
 
@@ -375,11 +381,12 @@ namespace www_test{
         setup(runtime);
 
         boost::beast::test::stream request_stream(io, request);
-        boost::beast::test::stream response_stream(io);
-        request_stream.connect(response_stream);
+        test_channel_type channel;
+        test_connection_type connection(io, channel, std::move(request_stream));
+        auto& response_stream = connection.out();
         response_stream.close();
 
-        auto& flow = runtime.spawn(std::move(request_stream));
+        auto& flow = runtime.spawn(connection);
         flow.start();
         io.run();
 
@@ -396,20 +403,21 @@ namespace www_test{
 
         using label_type     = udho::www::test<udho::www::tags::minimal<>>;
         using framework_type = udho::www::framework<label_type>;
-        using handler_type   = udho::www::components::basic_handler<typename label_type::stream_type>;
-        using connection_type = udho::www::components::connection;
+        using handler_type   = udho::www::components::basic_handler<typename label_type::connection_type>;
+        using connection_component_type = udho::www::components::connection;
 
         auto framework = framework_type::apply(std::forward<RouterT>(router));
         auto runtime   = framework.runtime(resources);
         auto& handler  = runtime.composition().template get<handler_type>().component();
-        auto& connection = runtime.composition().template get<connection_type>().component();
+        auto& connection_component = runtime.composition().template get<connection_component_type>().component();
 
         boost::beast::test::stream request_stream(io, request);
-        boost::beast::test::stream response_stream(io);
-        request_stream.connect(response_stream);
+        test_channel_type channel;
+        test_connection_type connection(io, channel, std::move(request_stream));
+        auto& response_stream = connection.out();
         response_stream.close();
 
-        auto& flow = runtime.spawn(std::move(request_stream));
+        auto& flow = runtime.spawn(connection);
         const auto flow_id = flow.id();
         std::vector<bool> reentry_decisions;
         std::vector<bool> responder_presence;
@@ -428,7 +436,7 @@ namespace www_test{
             std::move(reentry_decisions),
             std::move(responder_presence),
             handler.exists(flow_id),
-            connection.add_hook(flow_id, [] {})
+            connection_component.add_hook(flow_id, [] {})
         };
     }
 
@@ -710,11 +718,12 @@ TEST_CASE("udho www framework dispatches through a Beast test stream", "[www][te
         "GET /projects/42 HTTP/1.1\r\n"
         "Host: example.com\r\n"
         "\r\n");
-    boost::beast::test::stream response_stream(io);
-    request_stream.connect(response_stream);
+    www_test::test_channel_type channel;
+    www_test::test_connection_type connection(io, channel, std::move(request_stream));
+    auto& response_stream = connection.out();
     response_stream.close();
 
-    auto& flow = runtime.spawn(std::move(request_stream));
+    auto& flow = runtime.spawn(connection);
     flow.start();
     io.run();
 
@@ -845,11 +854,12 @@ TEST_CASE("udho www framework dispatches mounted extension routes with query par
         "GET /api/projects/73.html?mode=full&tag=one&tag=two HTTP/1.1\r\n"
         "Host: example.com\r\n"
         "\r\n");
-    boost::beast::test::stream response_stream(io);
-    request_stream.connect(response_stream);
+    www_test::test_channel_type channel;
+    www_test::test_connection_type connection(io, channel, std::move(request_stream));
+    auto& response_stream = connection.out();
     response_stream.close();
 
-    auto& flow = runtime.spawn(std::move(request_stream));
+    auto& flow = runtime.spawn(connection);
     flow.start();
     io.run();
 
@@ -895,11 +905,12 @@ TEST_CASE("udho www framework rematches captures for sequential requests", "[www
         "GET /projects/2.json?request=second HTTP/1.1\r\n"
         "Host: example.com\r\n"
         "\r\n");
-    boost::beast::test::stream response_stream(io);
-    request_stream.connect(response_stream);
+    www_test::test_channel_type channel;
+    www_test::test_connection_type connection(io, channel, std::move(request_stream));
+    auto& response_stream = connection.out();
     response_stream.close();
 
-    auto& flow = runtime.spawn(std::move(request_stream));
+    auto& flow = runtime.spawn(connection);
     flow.start();
     io.run();
 
@@ -958,11 +969,12 @@ TEST_CASE("udho www framework reconfigures route options and resets them on reen
         "Content-Length: 6\r\n"
         "\r\n"
         "second");
-    boost::beast::test::stream response_stream(io);
-    request_stream.connect(response_stream);
+    www_test::test_channel_type channel;
+    www_test::test_connection_type connection(io, channel, std::move(request_stream));
+    auto& response_stream = connection.out();
     response_stream.close();
 
-    auto& flow = runtime.spawn(std::move(request_stream));
+    auto& flow = runtime.spawn(connection);
     flow.start();
     io.run();
 
@@ -1499,11 +1511,12 @@ TEST_CASE("udho www framework returns not found without invoking an action", "[w
             "GET /missing HTTP/1.1\r\n"
             "Host: example.com\r\n"
             "\r\n");
-        boost::beast::test::stream response_stream(io);
-        request_stream.connect(response_stream);
+        www_test::test_channel_type channel;
+        www_test::test_connection_type connection(io, channel, std::move(request_stream));
+        auto& response_stream = connection.out();
         response_stream.close();
 
-        auto& flow = runtime.spawn(std::move(request_stream));
+        auto& flow = runtime.spawn(connection);
         flow.start();
         io.run();
 
@@ -1547,11 +1560,12 @@ TEST_CASE("udho www framework returns not found without invoking an action", "[w
             "GET /missing HTTP/1.1\r\n"
             "Host: example.com\r\n"
             "\r\n");
-        boost::beast::test::stream response_stream(io);
-        request_stream.connect(response_stream);
+        www_test::test_channel_type channel;
+        www_test::test_connection_type connection(io, channel, std::move(request_stream));
+        auto& response_stream = connection.out();
         response_stream.close();
 
-        auto& flow = runtime.spawn(std::move(request_stream));
+        auto& flow = runtime.spawn(connection);
         flow.start();
         io.run();
 
@@ -1586,11 +1600,12 @@ TEST_CASE("udho www framework returns not found without invoking an action", "[w
             "GET /missing HTTP/1.1\r\n"
             "Host: example.com\r\n"
             "\r\n");
-        boost::beast::test::stream response_stream(io);
-        request_stream.connect(response_stream);
+        www_test::test_channel_type channel;
+        www_test::test_connection_type connection(io, channel, std::move(request_stream));
+        auto& response_stream = connection.out();
         response_stream.close();
 
-        auto& flow = runtime.spawn(std::move(request_stream));
+        auto& flow = runtime.spawn(connection);
         flow.start();
         io.run();
 
@@ -1647,7 +1662,9 @@ TEST_CASE("udho manifold www pipeline stateless", "[manifold][pipeline][www]") {
 
     auto framework = framework_type::apply(udho::url::router(url()));
     auto runtime   = framework.runtime(resources);
-    auto listener  = udho::net::plain_listener(io, runtime, {boost::asio::ip::tcp::v4(), 9999});
+    udho::www::http::channel channel({boost::asio::ip::tcp::v4(), 9999});
+    auto supervisor = udho::net::supervisor(io, channel, runtime);
+    auto listener   = udho::net::listener(supervisor);
 
     listener.start();
 
@@ -1682,7 +1699,9 @@ TEST_CASE("udho manifold www pipeline stateful", "[manifold][pipeline][www]") {
 
     auto framework = framework_type::apply(udho::url::router(url()));
     auto runtime   = framework.runtime(session, resources);
-    auto listener  = udho::net::plain_listener(io, runtime, {boost::asio::ip::tcp::v4(), 9999});
+    udho::www::http::channel channel({boost::asio::ip::tcp::v4(), 9999});
+    auto supervisor = udho::net::supervisor(io, channel, runtime);
+    auto listener   = udho::net::listener(supervisor);
 
     {
         boost::beast::test::stream stream_in(io);

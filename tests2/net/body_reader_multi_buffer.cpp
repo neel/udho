@@ -13,8 +13,29 @@
 #include <udho/net/protocols/http.h>
 #include <boost/beast/core/buffers_to_string.hpp>
 
-using stream_type     = boost::beast::test::stream;
-using executor_type   = typename stream_type::executor_type;
+class test_connection_fixture {
+public:
+    using connection_type = udho::net::connections::testing;
+    using channel_type    = udho::net::channels::testing;
+    using executor_type   = typename connection_type::executor_type;
+
+    explicit test_connection_fixture(boost::asio::io_context& io)
+        : _channel()
+        , _connection(io, _channel)
+    {}
+
+    template <typename StringT>
+    void append(StringT&& value) { _connection.stream().append(std::forward<StringT>(value)); }
+
+    operator connection_type&() noexcept { return _connection; }
+
+private:
+    channel_type    _channel;
+    connection_type _connection;
+};
+
+using stream_type   = test_connection_fixture;
+using executor_type = typename stream_type::executor_type;
 
 udho::net::types::headers::request make_request(std::initializer_list<std::pair<boost::beast::http::field, std::string>> fields) {
     udho::net::types::headers::request req;
@@ -23,7 +44,7 @@ udho::net::types::headers::request make_request(std::initializer_list<std::pair<
     return req;
 }
 
-using test_reader = udho::net::protocols::h11::body_reader<boost::beast::multi_buffer, stream_type>;
+using test_reader = udho::net::protocols::h11::body_reader<boost::beast::multi_buffer, udho::net::connections::testing>;
 using buffer_type = boost::beast::multi_buffer;
 
 

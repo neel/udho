@@ -261,19 +261,21 @@ private:
         std::cout << "  log  Control the logging consumer" << std::endl;
     }
 
+private:
+    int                                         _argc;
+    char**                                      _argv;
     boost::program_options::options_description _description;
-    boost::program_options::variables_map _variables;
-    std::string _host;
-    unsigned short _port;
-    int _threads;
-    std::string _log;
-    udho::utils::filesystem::path _log_dir;
-    udho::utils::filesystem::path _log_sock_dir;
-    std::string _process_name;
-    int _argc;
-    char** _argv;
-    bool _admin;
-    std::unique_ptr<logger_holder_base> _logger;
+    boost::program_options::variables_map       _variables;
+private:
+    std::string                                 _host;
+    unsigned short                              _port;
+    int                                         _threads;
+    std::string                                 _log;
+    udho::utils::filesystem::path               _log_dir;
+    udho::utils::filesystem::path               _log_sock_dir;
+    std::string                                 _process_name;
+    bool                                        _admin;
+    std::unique_ptr<logger_holder_base>         _logger;
 };
 
 }

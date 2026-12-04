@@ -8,6 +8,7 @@
 
 #include <boost/asio/buffer.hpp>
 #include <boost/beast/_experimental/test/stream.hpp>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <type_traits>
@@ -25,6 +26,10 @@ using header_facet = udho::manifold::facet<protocol_component, feature::header_r
 using body_facet = udho::manifold::facet<protocol_component, feature::body_reader>;
 using request_facet = udho::manifold::facet<request_component, feature::request_bind>;
 using journal_type = udho::manifold::journal<header_facet, body_facet, request_facet>;
+using request_only_journal_type = udho::manifold::journal<request_facet>;
+using header_request_journal_type = udho::manifold::journal<header_facet, request_facet>;
+using body_request_journal_type = udho::manifold::journal<body_facet, request_facet>;
+using empty_journal_type = udho::manifold::journal<>;
 using composition_type = udho::manifold::composition<protocol_component, request_component>;
 using full_portal = udho::manifold::portal<protocol_component, request_component>;
 using request_portal = udho::manifold::portal<request_component>;
@@ -35,6 +40,11 @@ static_assert(std::is_same_v<decltype(std::declval<const request_portal&>().requ
               const feature::header_reader::result&>);
 static_assert(std::is_same_v<decltype(std::declval<const request_portal&>().body()),
               const feature::body_reader::result&>);
+static_assert(std::is_move_constructible_v<journal_type>);
+static_assert(!std::is_move_assignable_v<journal_type>);
+static_assert(!std::is_copy_constructible_v<journal_type>);
+static_assert(std::is_move_constructible_v<request_only_journal_type>);
+static_assert(std::is_move_constructible_v<empty_journal_type>);
 
 feature::header_reader::result header(const std::string& target) {
     feature::header_reader::result result;
@@ -125,4 +135,105 @@ TEST_CASE("Narrowed request portal follows journal reset and rebinding", "[manif
     CHECK(request.request().target() == "/second");
     CHECK(request.body().str() == "second body");
     CHECK(request.body().bytes_transferred() == 11);
+}
+
+TEST_CASE("Moving a request journal repairs request binding references", "[manifold][components][request][move]") {
+    std::optional<journal_type> destination;
+
+    {
+        journal_type source;
+        source.at<feature::header_reader>() = header("/moved");
+        source.at<feature::body_reader>() = body("moved body");
+
+        auto& source_header = source.at<feature::header_reader>().value();
+        auto& source_body   = source.at<feature::body_reader>().value();
+        source.at<feature::request_bind>() = feature::request_bind::result{
+            source_header,
+            source_body
+        };
+
+        const auto* source_header_address = &source_header;
+        const auto* source_body_address   = &source_body;
+
+        destination.emplace(std::move(source));
+
+        const auto& moved_binding = destination->at<feature::request_bind>().value();
+        CHECK(&moved_binding.header == &destination->at<feature::header_reader>().value());
+        CHECK(&moved_binding.body == &destination->at<feature::body_reader>().value());
+        CHECK(&moved_binding.header != source_header_address);
+        CHECK(&moved_binding.body != source_body_address);
+    }
+
+    REQUIRE(destination.has_value());
+    const auto& binding = destination->at<feature::request_bind>().value();
+    CHECK(binding.header.target() == "/moved");
+    CHECK(binding.body.str() == "moved body");
+
+    journal_type moved_again(std::move(*destination));
+    const auto& rebound = moved_again.at<feature::request_bind>().value();
+    CHECK(&rebound.header == &moved_again.at<feature::header_reader>().value());
+    CHECK(&rebound.body == &moved_again.at<feature::body_reader>().value());
+    CHECK(rebound.header.target() == "/moved");
+    CHECK(rebound.body.str() == "moved body");
+}
+
+TEST_CASE("Moving an unevaluated request journal preserves readiness", "[manifold][components][request][move]") {
+    journal_type source;
+    journal_type destination(std::move(source));
+
+    CHECK_FALSE(destination.at<feature::header_reader>().ready());
+    CHECK_FALSE(destination.at<feature::body_reader>().ready());
+    CHECK_FALSE(destination.at<feature::request_bind>().ready());
+}
+
+TEST_CASE("Moving a standalone request binding preserves external references", "[manifold][components][request][move]") {
+    auto external_header = header("/external");
+    auto external_body = body("external body");
+
+    request_only_journal_type source;
+    source.at<feature::request_bind>() = feature::request_bind::result{
+        external_header,
+        external_body
+    };
+
+    request_only_journal_type destination(std::move(source));
+    const auto& binding = destination.at<feature::request_bind>().value();
+
+    CHECK(&binding.header == &external_header);
+    CHECK(&binding.body == &external_body);
+}
+
+TEST_CASE("Moving a partial request journal rebinds only its owned result", "[manifold][components][request][move]") {
+    auto external_header = header("/external");
+    auto external_body = body("external body");
+
+    SECTION("owned header") {
+        header_request_journal_type source;
+        source.at<feature::header_reader>() = header("/owned");
+        source.at<feature::request_bind>() = feature::request_bind::result{
+            source.at<feature::header_reader>().value(),
+            external_body
+        };
+
+        header_request_journal_type destination(std::move(source));
+        const auto& binding = destination.at<feature::request_bind>().value();
+
+        CHECK(&binding.header == &destination.at<feature::header_reader>().value());
+        CHECK(&binding.body == &external_body);
+    }
+
+    SECTION("owned body") {
+        body_request_journal_type source;
+        source.at<feature::body_reader>() = body("owned body");
+        source.at<feature::request_bind>() = feature::request_bind::result{
+            external_header,
+            source.at<feature::body_reader>().value()
+        };
+
+        body_request_journal_type destination(std::move(source));
+        const auto& binding = destination.at<feature::request_bind>().value();
+
+        CHECK(&binding.header == &external_header);
+        CHECK(&binding.body == &destination.at<feature::body_reader>().value());
+    }
 }

@@ -8,6 +8,7 @@
 
 #include <udho/www/components/protocol.h>
 #include <udho/net/protocols/protocols.h>
+#include <udho/net/connection.h>
 #include <udho/manifold/config.h>
 #include <udho/manifold/journal.h>
 #include <boost/beast/_experimental/test/stream.hpp>
@@ -50,9 +51,11 @@ struct expected_next{
 }
 
 TEST_CASE("udho manifold protocol", "[manifold][components][http]") {
-    using stream_type      = boost::beast::test::stream; // udho::net::types::socket;
-    using protocol_type    = udho::net::protocols::http<stream_type>;
-    using component_type   = udho::www::components::protocol<protocol_type,stream_type>;
+    using channel_type         = udho::net::channels::testing;
+    using connection_type      = udho::net::connection<channel_type>;
+    using test_connection_type = udho::net::connections::testing;
+    using protocol_type        = udho::net::protocols::http<connection_type>;
+    using component_type       = udho::www::components::protocol<protocol_type, connection_type>;
     using config_type      = udho::manifold::config<component_type>;
     using fabric_type      = udho::manifold::facet<component_type, udho::www::feature::header_reader>;
     using journal_type     = udho::manifold::journal<fabric_type>;
@@ -60,6 +63,7 @@ TEST_CASE("udho manifold protocol", "[manifold][components][http]") {
     using next_type        = sim::expected_next<result_type>;
 
     boost::asio::io_context io_context;
+    channel_type channel;
     component_type component;
     config_type    config;
 
@@ -83,9 +87,10 @@ TEST_CASE("udho manifold protocol", "[manifold][components][http]") {
                 "Connection: keep-alive\r\n"
                 "\r\n";
 
-            stream_type stream(io_context, request_data);
+            test_connection_type connection(io_context, channel);
+            connection.stream().append(request_data);
             fabric_type fabric{component, config, 0};
-            fabric.eval(journal, next_type{result, ex}, stream);
+            fabric.eval(journal, next_type{result, ex}, connection);
 
             // Run with a timeout to prevent hanging
             io_context.run_for(std::chrono::milliseconds(100));
@@ -116,9 +121,10 @@ TEST_CASE("udho manifold protocol", "[manifold][components][http]") {
                 "\r\n"
                 "{\"name\":\"test\",\"email\":\"test@example.com\"}";
 
-            stream_type stream(io_context, request_data);
+            test_connection_type connection(io_context, channel);
+            connection.stream().append(request_data);
             fabric_type fabric{component, config, 0};
-            fabric.eval(journal, next_type{result, ex}, stream);
+            fabric.eval(journal, next_type{result, ex}, connection);
 
             // Run with a timeout to prevent hanging
             io_context.run_for(std::chrono::milliseconds(100));
@@ -148,9 +154,10 @@ TEST_CASE("udho manifold protocol", "[manifold][components][http]") {
                 "X-API-Version: 2.0\r\n"
                 "\r\n";
 
-            stream_type stream(io_context, request_data);
+            test_connection_type connection(io_context, channel);
+            connection.stream().append(request_data);
             fabric_type fabric{component, config, 0};
-            fabric.eval(journal, next_type{result, ex}, stream);
+            fabric.eval(journal, next_type{result, ex}, connection);
 
             // Run with a timeout to prevent hanging
             io_context.run_for(std::chrono::milliseconds(100));
@@ -178,9 +185,10 @@ TEST_CASE("udho manifold protocol", "[manifold][components][http]") {
                 "Incomplete-Header: value\r\n"
                 "\r\n";
 
-            stream_type stream(io_context, request_data);
+            test_connection_type connection(io_context, channel);
+            connection.stream().append(request_data);
             fabric_type fabric{component, config, 0};
-            fabric.eval(journal, next_type{result, ex}, stream);
+            fabric.eval(journal, next_type{result, ex}, connection);
 
             // Run with a timeout to prevent hanging
             io_context.run_for(std::chrono::milliseconds(100));
@@ -202,9 +210,10 @@ TEST_CASE("udho manifold protocol", "[manifold][components][http]") {
                 "X-API-Key: key-12345\r\n"
                 "\r\n";
 
-            stream_type stream(io_context, request_data);
+            test_connection_type connection(io_context, channel);
+            connection.stream().append(request_data);
             fabric_type fabric{component, config, 0};
-            fabric.eval(journal, next_type{result, ex}, stream);
+            fabric.eval(journal, next_type{result, ex}, connection);
 
             // Run with a timeout to prevent hanging
             io_context.run_for(std::chrono::milliseconds(100));
@@ -229,9 +238,10 @@ TEST_CASE("udho manifold protocol", "[manifold][components][http]") {
                 "Accept-Language: en-US, en; q=0.5\r\n"
                 "\r\n";
 
-            stream_type stream(io_context, request_data);
+            test_connection_type connection(io_context, channel);
+            connection.stream().append(request_data);
             fabric_type fabric{component, config, 0};
-            fabric.eval(journal, next_type{result, ex}, stream);
+            fabric.eval(journal, next_type{result, ex}, connection);
 
             // Run with a timeout to prevent hanging
             io_context.run_for(std::chrono::milliseconds(100));
@@ -257,9 +267,10 @@ TEST_CASE("udho manifold protocol", "[manifold][components][http]") {
             "X-Oversized: " + std::string(128, 'x') + "\r\n"
             "\r\n";
 
-        stream_type stream(io_context, request_data);
+        test_connection_type connection(io_context, channel);
+        connection.stream().append(request_data);
         fabric_type fabric{component, config, 0};
-        fabric.eval(journal, next_type{result, ex}, stream);
+        fabric.eval(journal, next_type{result, ex}, connection);
 
         io_context.run_for(std::chrono::milliseconds(100));
 
@@ -277,9 +288,11 @@ TEST_CASE("udho manifold protocol", "[manifold][components][http]") {
 }
 
 TEST_CASE("udho manifold protocol", "[manifold][components][scgi]") {
-    using stream_type      = boost::beast::test::stream;
-    using protocol_type    = udho::net::protocols::scgi2<stream_type>;
-    using component_type   = udho::www::components::protocol<protocol_type, stream_type>;
+    using channel_type         = udho::net::channels::testing;
+    using connection_type      = udho::net::connection<channel_type>;
+    using test_connection_type = udho::net::connections::testing;
+    using protocol_type        = udho::net::protocols::scgi2<connection_type>;
+    using component_type       = udho::www::components::protocol<protocol_type, connection_type>;
     using config_type      = udho::manifold::config<component_type>;
     using fabric_type      = udho::manifold::facet<component_type, udho::www::feature::header_reader>;
     using journal_type     = udho::manifold::journal<fabric_type>;
@@ -287,6 +300,7 @@ TEST_CASE("udho manifold protocol", "[manifold][components][scgi]") {
     using next_type        = sim::expected_next<result_type>;
 
     boost::asio::io_context io_context;
+    channel_type channel;
     component_type component;
     config_type    config;
 
@@ -385,10 +399,11 @@ TEST_CASE("udho manifold protocol", "[manifold][components][scgi]") {
                 "\r\n";
 
             std::string scgi_request = http_to_scgi(http_request);
-            stream_type stream(io_context, scgi_request);
+            test_connection_type connection(io_context, channel);
+            connection.stream().append(scgi_request);
 
             fabric_type fabric{component, config, 0};
-            fabric.eval(journal, next_type{result, ex}, stream);
+            fabric.eval(journal, next_type{result, ex}, connection);
 
             io_context.run_for(std::chrono::milliseconds(100));
 
@@ -419,10 +434,11 @@ TEST_CASE("udho manifold protocol", "[manifold][components][scgi]") {
                 "\r\n";
 
             std::string scgi_request = http_to_scgi(http_request);
-            stream_type stream(io_context, scgi_request);
+            test_connection_type connection(io_context, channel);
+            connection.stream().append(scgi_request);
 
             fabric_type fabric{component, config, 0};
-            fabric.eval(journal, next_type{result, ex}, stream);
+            fabric.eval(journal, next_type{result, ex}, connection);
 
             io_context.run_for(std::chrono::milliseconds(100));
 
@@ -453,10 +469,11 @@ TEST_CASE("udho manifold protocol", "[manifold][components][scgi]") {
                 "\r\n";
 
             std::string scgi_request = http_to_scgi(http_request);
-            stream_type stream(io_context, scgi_request);
+            test_connection_type connection(io_context, channel);
+            connection.stream().append(scgi_request);
 
             fabric_type fabric{component, config, 0};
-            fabric.eval(journal, next_type{result, ex}, stream);
+            fabric.eval(journal, next_type{result, ex}, connection);
 
             io_context.run_for(std::chrono::milliseconds(100));
 
@@ -485,10 +502,11 @@ TEST_CASE("udho manifold protocol", "[manifold][components][scgi]") {
                 "\r\n";
 
             std::string scgi_request = http_to_scgi(http_request);
-            stream_type stream(io_context, scgi_request);
+            test_connection_type connection(io_context, channel);
+            connection.stream().append(scgi_request);
 
             fabric_type fabric{component, config, 0};
-            fabric.eval(journal, next_type{result, ex}, stream);
+            fabric.eval(journal, next_type{result, ex}, connection);
 
             io_context.run_for(std::chrono::milliseconds(100));
 
@@ -510,9 +528,10 @@ TEST_CASE("udho manifold protocol", "[manifold][components][scgi]") {
             // Invalid SCGI format (missing length prefix)
             std::string malformed_scgi = "CONTENT_LENGTH\000\0SCGI\001\0REQUEST_METHOD\0GET\0,";
 
-            stream_type stream(io_context, malformed_scgi);
+            test_connection_type connection(io_context, channel);
+            connection.stream().append(malformed_scgi);
             fabric_type fabric{component, config, 0};
-            fabric.eval(journal, next_type{result, ex}, stream);
+            fabric.eval(journal, next_type{result, ex}, connection);
 
             io_context.run();
             std::cout << result << std::endl;
@@ -537,9 +556,10 @@ TEST_CASE("udho manifold protocol", "[manifold][components][scgi]") {
             // Invalid SCGI format (missing length prefix)
             std::string malformed_scgi = "658490876:CONTENT_LENGTH\000\0SCGI\001\0REQUEST_METHOD\0GET\0,";
 
-            stream_type stream(io_context, malformed_scgi);
+            test_connection_type connection(io_context, channel);
+            connection.stream().append(malformed_scgi);
             fabric_type fabric{component, config, 0};
-            fabric.eval(journal, next_type{result, ex}, stream);
+            fabric.eval(journal, next_type{result, ex}, connection);
 
             io_context.run();
             std::cout << result << std::endl;

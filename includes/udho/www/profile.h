@@ -19,8 +19,8 @@ namespace www {
 template <typename TransportT>
 struct basic_profile {
     using transport_type = TransportT;
-    using transport      = udho::net::channel<transport_type>;
-    using preset_type    = presets<typename transport_type::stream_type>;
+    using channel        = udho::net::channel<transport_type>;
+    using preset_type    = presets<transport_type>;
     using stateless      = typename preset_type::stateless;
     using stateful       = typename preset_type::stateful;
 };

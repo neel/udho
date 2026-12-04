@@ -44,26 +44,26 @@ namespace detail{
  * All public methods use `dispatch(_strand, ...)` and therefore are safe to call from any thread,
  * assuming the referenced `strand` remains alive. All internal state is mutated only on the strand.
  */
-template <typename StreamT>
+template <typename ConnectionT>
 struct basic_buffered_ostream: private chunking_helper{
-    using stream_type       = StreamT;
-    using executor_type     = typename stream_type::executor_type;
+    using connection_type       = ConnectionT;
+    using executor_type     = typename connection_type::executor_type;
     using strand_type       = boost::asio::strand<executor_type>;
     using encoding_type     = udho::net::types::transfer_encoding;
     using completion_callback_type = std::function<void (boost::system::error_code, std::size_t)>;
 
     /**
      * @brief Construct a buffered ostream.
-     * @param stream Underlying async write stream.
+     * @param connection Underlying async write connection.
      * @param strand Strand used to serialize all operations across header/payload writers.
      * @param encoding Transfer encoding (plain or chunked).
      * @param flush_callback Called when a flush of currently buffered payload completes.
      * @param completion_callback Called on final completion (after finish()).
      *
-     * @note This type stores references to stream, strand, and encoding.
+     * @note This type stores references to connection, strand, and encoding.
      */
-    basic_buffered_ostream(stream_type& stream, strand_type& strand, const encoding_type& encoding, completion_callback_type&& flush_callback, completion_callback_type&& completion_callback)
-        : _stream(stream), _flush(std::move(flush_callback)), _completion(std::move(completion_callback)), _encoding(encoding), _strand(strand), _bytes_written(0), _flushing(false) {}
+    basic_buffered_ostream(connection_type& connection, strand_type& strand, const encoding_type& encoding, completion_callback_type&& flush_callback, completion_callback_type&& completion_callback)
+        : _connection(connection), _flush(std::move(flush_callback)), _completion(std::move(completion_callback)), _encoding(encoding), _strand(strand), _bytes_written(0), _flushing(false) {}
 
     /**
      * @brief Append ostreamable value into the internal buffer.
@@ -233,7 +233,7 @@ private:
             );
 
             boost::asio::async_write(
-                _stream, std::move(out),
+                _connection, std::move(out),
                 boost::asio::bind_executor( _strand,
                        [this](boost::system::error_code ec, std::size_t bytes_written) {
                            _ongoing_header_buffer.clear();
@@ -250,7 +250,7 @@ private:
     /// @brief Flush for plain encoding: write payload only.
     void async_write_payload() {
         boost::asio::async_write(
-            _stream, _multibuff.data(),
+            _connection, _multibuff.data(),
             boost::asio::bind_executor(_strand,
                    [this](boost::system::error_code ec, std::size_t bytes_written) {
                        _bytes_written += bytes_written;
@@ -265,7 +265,7 @@ private:
     /// @brief Write terminal chunk for chunked encoding.
     void async_write_terminal() {
         boost::asio::async_write(
-            _stream, boost::asio::buffer(_last_chunk, 5),
+            _connection, boost::asio::buffer(_last_chunk, 5),
             boost::asio::bind_executor(_strand,
                [this](boost::system::error_code ec, std::size_t bytes_written) {
                    _bytes_written += bytes_written;
@@ -337,7 +337,7 @@ public:
         return _multibuff.size();
     }
 private:
-    stream_type&               _stream;
+    connection_type&           _connection;
     completion_callback_type   _flush;
     completion_callback_type   _completion;
     const encoding_type&       _encoding;

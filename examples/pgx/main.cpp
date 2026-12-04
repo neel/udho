@@ -21,7 +21,7 @@ int main(int argc, char** argv) {
     udho::cli::control control(argc, argv);
     if(control.admin()) return control();
     boost::asio::io_context io;
-    udho::www::http::transport transport(control.ipv4());
+    udho::www::http::channel transport(control.ipv4());
     const char* configured = std::getenv("UDHO_PGX_DATABASE_URL");
     const std::string connection_string = configured ? configured : "host=localhost dbname=udho_pgx user=postgres";
 

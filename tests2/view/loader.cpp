@@ -120,15 +120,15 @@ TEST_CASE("View layout asset loader", "[view][asset][layout][loader]") {
 
     SECTION("Importmap includes all registered javascripts except the embedded one regardless of selection") {
         boost::asio::io_context io;
-        boost::beast::test::stream stream_in(io);
-        boost::beast::test::stream stream_out(io);
-        stream_in.connect(stream_out);
+        udho::net::channels::testing channel;
+        udho::net::connections::testing connection(io, channel);
+        auto& stream_out = connection.out();
 
-        udho::net::test_ostream stream(stream_in,
-            [&](boost::system::error_code ec, std::size_t) {
+    udho::net::ostreams::testing stream(connection,
+            [&](boost::system::error_code ec, std::size_t, bool) {
                 CHECK_FALSE(ec);
             },
-            [&](udho::net::test_ostream& s){
+            [&](udho::net::ostreams::testing& s){
                 s.finish();
             }
         );
@@ -186,15 +186,15 @@ TEST_CASE("View layout asset loader", "[view][asset][layout][loader]") {
         loader_js.add("secondary", "embedded_only.js", true);
 
         boost::asio::io_context io;
-        boost::beast::test::stream stream_in(io);
-        boost::beast::test::stream stream_out(io);
-        stream_in.connect(stream_out);
+        udho::net::channels::testing channel;
+        udho::net::connections::testing connection(io, channel);
+        auto& stream_out = connection.out();
 
-        udho::net::test_ostream stream(stream_in,
-            [&](boost::system::error_code ec, std::size_t) {
+    udho::net::ostreams::testing stream(connection,
+            [&](boost::system::error_code ec, std::size_t, bool) {
                 CHECK_FALSE(ec);
             },
-            [&](udho::net::test_ostream& s){
+            [&](udho::net::ostreams::testing& s){
                 s.finish();
             }
         );
@@ -229,15 +229,15 @@ TEST_CASE("View layout asset loader", "[view][asset][layout][loader]") {
         loader_js.add("secondary", "embedded_only.js", true);
 
         boost::asio::io_context io;
-        boost::beast::test::stream stream_in(io);
-        boost::beast::test::stream stream_out(io);
-        stream_in.connect(stream_out);
+        udho::net::channels::testing channel;
+        udho::net::connections::testing connection(io, channel);
+        auto& stream_out = connection.out();
 
-        udho::net::test_ostream stream(stream_in,
-            [&](boost::system::error_code ec, std::size_t) {
+    udho::net::ostreams::testing stream(connection,
+            [&](boost::system::error_code ec, std::size_t, bool) {
                 CHECK_FALSE(ec);
             },
-            [&](udho::net::test_ostream& s){
+            [&](udho::net::ostreams::testing& s){
                 s.finish();
             }
         );
@@ -270,15 +270,15 @@ TEST_CASE("View layout asset loader", "[view][asset][layout][loader]") {
 
     SECTION("JavaScript asset writing handles embedded and external correctly") {
         boost::asio::io_context io;
-        boost::beast::test::stream stream_in(io);
-        boost::beast::test::stream stream_out(io);
-        stream_in.connect(stream_out);
+        udho::net::channels::testing channel;
+        udho::net::connections::testing connection(io, channel);
+        auto& stream_out = connection.out();
 
-        udho::net::test_ostream stream(stream_in,
-            [&](boost::system::error_code ec, std::size_t) {
+    udho::net::ostreams::testing stream(connection,
+            [&](boost::system::error_code ec, std::size_t, bool) {
                 CHECK_FALSE(ec);
             },
-            [&](udho::net::test_ostream& s){
+            [&](udho::net::ostreams::testing& s){
                 s.finish();
             }
         );
@@ -344,15 +344,15 @@ TEST_CASE("View layout asset loader", "[view][asset][layout][loader]") {
 
     SECTION("CSS asset writing handles media queries and embedding") {
         boost::asio::io_context io;
-        boost::beast::test::stream stream_in(io);
-        boost::beast::test::stream stream_out(io);
-        stream_in.connect(stream_out);
+        udho::net::channels::testing channel;
+        udho::net::connections::testing connection(io, channel);
+        auto& stream_out = connection.out();
 
-        udho::net::test_ostream stream(stream_in,
-            [&](boost::system::error_code ec, std::size_t) {
+    udho::net::ostreams::testing stream(connection,
+            [&](boost::system::error_code ec, std::size_t, bool) {
                 CHECK_FALSE(ec);
             },
-            [&](udho::net::test_ostream& s){
+            [&](udho::net::ostreams::testing& s){
                 s.finish();
             }
         );
@@ -413,15 +413,15 @@ TEST_CASE("View layout asset loader", "[view][asset][layout][loader]") {
 
     SECTION("Asset policies are properly reflected in output") {
         boost::asio::io_context io;
-        boost::beast::test::stream stream_in(io);
-        boost::beast::test::stream stream_out(io);
-        stream_in.connect(stream_out);
+        udho::net::channels::testing channel;
+        udho::net::connections::testing connection(io, channel);
+        auto& stream_out = connection.out();
 
-        udho::net::test_ostream stream(stream_in,
-           [&](boost::system::error_code ec, std::size_t) {
+    udho::net::ostreams::testing stream(connection,
+           [&](boost::system::error_code ec, std::size_t, bool) {
                CHECK_FALSE(ec);
            },
-           [&](udho::net::test_ostream& s){
+           [&](udho::net::ostreams::testing& s){
                s.finish();
            }
         );

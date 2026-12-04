@@ -20,8 +20,23 @@ struct basic_listener;
  *  @{
  */
 
-// template <typename ProtocolT>
-// struct connection;
+template <typename ChannelT>
+class basic_connection;
+
+template <typename ChannelT>
+using connection = basic_connection<ChannelT>;
+
+namespace connections{
+
+class testing;
+
+}
+
+// template <typename ConnectionT, typename RuntimeT>
+// class basic_supervisor;
+
+template <typename RuntimeT>
+class basic_supervisor;
 
 // template <typename ListenerT>
 // struct server;
@@ -40,8 +55,14 @@ struct basic_transport;
 template <typename TransportT>
 struct channel;
 
-template <typename TransportT, typename RuntimeT>
-struct basic_listener;
+// template <typename TransportT, typename RuntimeT>
+// struct basic_listener;
+
+// template <typename SupervisorT, typename TransportT = typename SupervisorT::transport_type>
+// class basic_listenerx;
+
+template <typename SupervisorT, typename TransportT = typename SupervisorT::transport_type>
+class basic_listener;
 
 template <typename RuntimeT, typename SocketT = typename RuntimeT::stream_type>
 struct basic_plain_listener;

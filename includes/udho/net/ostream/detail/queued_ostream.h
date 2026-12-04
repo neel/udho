@@ -45,17 +45,17 @@ namespace detail{
  *
  * All public methods dispatch onto the strand; safe to call from any thread.
  */
-template <typename StreamT>
+template <typename ConnectionT>
 struct basic_queued_ostream: private detail::buffer_queue, private chunking_helper{
-    using stream_type       = StreamT;
-    using executor_type     = typename stream_type::executor_type;
+    using connection_type       = ConnectionT;
+    using executor_type     = typename connection_type::executor_type;
     using strand_type       = boost::asio::strand<executor_type>;
     using encoding_type     = udho::net::types::transfer_encoding;
     using payload_type      = detail::buffer_queue::payload_borrowed;
     using completion_callback_type = std::function<void (boost::system::error_code, std::size_t)>;
 
-    basic_queued_ostream(stream_type& stream, strand_type& strand, const encoding_type& encoding, completion_callback_type&& callback)
-        : _stream(stream), _completion(std::move(callback)), _encoding(encoding), _strand(strand), _write_ongoing(false), _bytes_written(0), _finished(false), _paused(false), _eoq(false) {}
+    basic_queued_ostream(connection_type& connection, strand_type& strand, const encoding_type& encoding, completion_callback_type&& callback)
+        : _connection(connection), _completion(std::move(callback)), _encoding(encoding), _strand(strand), _write_ongoing(false), _bytes_written(0), _finished(false), _paused(false), _eoq(false) {}
 
     /**
      * @brief write ostreamable value (copied into owned queue).
@@ -175,7 +175,7 @@ private:
         _write_ongoing = true;
         if(_encoding.encoding() == udho::net::types::transfer::encoding::chunked) {
             boost::asio::async_write(
-                _stream, boost::asio::buffer(_last_chunk, 5),
+                _connection, boost::asio::buffer(_last_chunk, 5),
                 boost::asio::bind_executor(_strand, [this](boost::system::error_code ec, std::size_t bytes_written) {
                         _bytes_written += bytes_written;
                         on_finish_cb(ec, _bytes_written);
@@ -193,7 +193,7 @@ private:
     void async_write_payload(payload_type&& p) {
         _write_ongoing = true;
         boost::asio::async_write(
-            _stream, boost::asio::buffer(p.buffer(), p.buffer().size()),
+            _connection, boost::asio::buffer(p.buffer(), p.buffer().size()),
             boost::asio::bind_executor(_strand, [this, p](boost::system::error_code error, std::size_t bytes_written) {
                         _bytes_written += bytes_written;
                         pop_payload(p.id());
@@ -219,7 +219,7 @@ private:
         };
         _write_ongoing = true;
         boost::asio::async_write(
-            _stream, std::move(bufs), // bufs is moved
+            _connection, std::move(bufs), // bufs is moved
             boost::asio::bind_executor( _strand, [this, p = std::move(p)](boost::system::error_code error, std::size_t bytes_written) {
                     _bytes_written += bytes_written;
                     _ongoing_header_buffer.clear();
@@ -317,7 +317,7 @@ public:
         _eoq            = false;
     }
 private:
-    stream_type&               _stream;
+    connection_type&           _connection;
     strand_type&               _strand;
     boost::beast::flat_buffer  _ongoing_header_buffer;
     bool                       _write_ongoing;

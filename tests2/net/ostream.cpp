@@ -116,11 +116,11 @@ struct czp_sequence<std::integer_sequence<std::size_t, Ns...>, Initial>{
 
 }
 
-using stream_type     = boost::beast::test::stream;
+using stream_type     = udho::net::transports::testing::stream_type;
 using executor_type   = typename stream_type::executor_type;
 using strand_type     = boost::asio::strand<executor_type>;
-using buffered_stream = udho::net::detail::basic_buffered_ostream<stream_type>;
-using queued_stream   = udho::net::detail::basic_queued_ostream<stream_type>;
+using buffered_stream = udho::net::detail::basic_buffered_ostream<udho::net::connections::testing>;
+using queued_stream   = udho::net::detail::basic_queued_ostream<udho::net::connections::testing>;
 
 struct TestType {
     int value;
@@ -140,6 +140,7 @@ struct ostream_view_probe {
     void write(boost::iostreams::mapped_file_source&&) {}
     void disable_buffering() { buffering_disabled = true; }
     void finish() { finished = true; }
+    void detach() { detached = true; }
     void status(boost::beast::http::status value) { response_status = value; }
     encoding_type encoding() const { return response_encoding; }
     void encoding(encoding_type value) { response_encoding = value; }
@@ -154,6 +155,7 @@ struct ostream_view_probe {
     udho::exceptions::captured captured;
     bool buffering_disabled = false;
     bool finished = false;
+    bool detached = false;
 };
 
 TEST_CASE("ostream_view forwards the complete action-facing API", "[net][ostream][view]") {
@@ -173,9 +175,11 @@ TEST_CASE("ostream_view forwards the complete action-facing API", "[net][ostream
     copied_view.status(boost::beast::http::status::accepted);
     copied_view.disable_buffering();
     copied_view.finish();
+    copied_view.detach();
     CHECK(probe.response_status == boost::beast::http::status::accepted);
     CHECK(probe.buffering_disabled);
     CHECK(probe.finished);
+    CHECK(probe.detached);
 
     view.capture(udho::exceptions::captured::propagate(std::runtime_error{"explicit capture"}));
     CHECK(probe.captured);
@@ -225,21 +229,17 @@ private:
     guard_type               _guard;
 };
 
-
 TEST_CASE("udho manifold basic_buffered_ostream", "[manifold][stream][buffered]") {
     boost::asio::io_context io;
-    stream_type stream_in(io);
-    stream_type stream_out(io);
-
-    strand_type strand(stream_in.get_executor());
-
-    stream_in.connect(stream_out);
+    udho::net::channels::testing channel;
+    udho::net::connections::testing connection(io, channel);
+    strand_type strand(connection.get_executor());
 
     SECTION("buffered stream") {
         bool is_completed = false;
         udho::net::types::transfer_encoding enc{udho::net::types::transfer::encoding::plain};
         std::size_t finish_callback_called = 0;
-        buffered_stream buffered_stream(stream_in, strand, enc,
+        buffered_stream buffered_stream(connection, strand, enc,
             [&](boost::system::error_code ec, std::size_t bytes_written){
                 INFO("error: " << ec.message());
                 CHECK_FALSE(ec);
@@ -278,17 +278,15 @@ TEST_CASE("udho manifold basic_buffered_ostream", "[manifold][stream][buffered]"
 
 TEST_CASE("udho manifold basic_queued_ostream", "[manifold][stream][queued]") {
     boost::asio::io_context io;
-    stream_type server(io);
-    stream_type client(io);
-
-    strand_type strand(server.get_executor());
-
-    server.connect(client);
+    udho::net::channels::testing channel;
+    udho::net::connections::testing connection(io, channel);
+    auto& client = connection.out();
+    strand_type strand(connection.get_executor());
 
     SECTION("queued stream plain - write while pumping") {
         bool is_completed = false;
         udho::net::types::transfer_encoding enc{udho::net::types::transfer::encoding::plain};
-        queued_stream queued_stream(server, strand, enc,
+        queued_stream queued_stream(connection, strand, enc,
             [&](boost::system::error_code ec, std::size_t bytes_written) {
                 is_completed = true;
                 INFO("error: " << ec.message());
@@ -334,7 +332,7 @@ TEST_CASE("udho manifold basic_queued_ostream", "[manifold][stream][queued]") {
         // std::cout << std::endl;
         bool is_completed = false;
         udho::net::types::transfer_encoding enc{udho::net::types::transfer::encoding::chunked};
-        queued_stream queued_stream(server, strand, enc,
+        queued_stream queued_stream(connection, strand, enc,
             [&](boost::system::error_code ec, std::size_t bytes_written) {
                 is_completed = true;
                 INFO("error: " << ec.message());
@@ -374,15 +372,14 @@ TEST_CASE("udho manifold basic_queued_ostream", "[manifold][stream][queued]") {
     SECTION("queued stream discards pending writes after a write failure") {
         boost::beast::test::fail_count failures{0};
         stream_type failing_server(io, failures);
-        stream_type failing_client(io);
         strand_type failing_strand(failing_server.get_executor());
-
-        failing_server.connect(failing_client);
+        udho::net::connections::testing failing_connection(io, channel, std::move(failing_server));
+        auto& failing_client = failing_connection.out();
 
         udho::net::types::transfer_encoding enc{udho::net::types::transfer::encoding::plain};
         std::vector<boost::system::error_code> completions;
         queued_stream* stream_ptr = nullptr;
-        queued_stream failing_stream(failing_server, failing_strand, enc,
+        queued_stream failing_stream(failing_connection, failing_strand, enc,
             [&](boost::system::error_code ec, std::size_t) {
                 completions.push_back(ec);
                 stream_ptr->reset(ec);
@@ -426,7 +423,7 @@ TEST_CASE("udho manifold basic_queued_ostream", "[manifold][stream][queued]") {
         }
         std::size_t expected_bytes = expected_output.size();
 
-        queued_stream queued_stream(server, strand, enc,
+        queued_stream queued_stream(connection, strand, enc,
             [&](boost::system::error_code ec, std::size_t bytes_written) {
                 is_completed = true;
                 INFO("error: " << ec.message());
@@ -478,7 +475,7 @@ TEST_CASE("udho manifold basic_queued_ostream", "[manifold][stream][queued]") {
         expected_output += "0\r\n\r\n";
         std::size_t expected_bytes = expected_output.size();
 
-        queued_stream queued_stream(server, strand, enc,
+        queued_stream queued_stream(connection, strand, enc,
             [&](boost::system::error_code ec, std::size_t bytes_written) {
                 is_completed = true;
                 INFO("error: " << ec.message());
@@ -516,21 +513,20 @@ TEST_CASE("udho manifold basic_queued_ostream", "[manifold][stream][queued]") {
 
 TEST_CASE("udho manifold composite stream no switching", "[manifold][stream][buffered]") {
     boost::asio::io_context io;
-    stream_type server(io);
-    stream_type client(io);
+    udho::net::channels::testing channel;
+    udho::net::connections::testing connection(io, channel);
+    auto& client = connection.out();
 
     SECTION("composite stream - write after finish should not crash") {
         multithreaded_io<4> mio(io);
 
-        server.connect(client);
-
         int callback_count = 0;
-        udho::net::basic_ostream<stream_type> ostream(server,
-            [&](boost::system::error_code ec, std::size_t) {
+        udho::net::ostreams::testing ostream(connection,
+            [&](boost::system::error_code ec, std::size_t, bool) {
                 callback_count++;
                 CHECK_FALSE(ec);
             },
-            [&](udho::net::test_ostream& s){
+            [&](udho::net::ostreams::testing& s){
                 s.finish();
             }
         );
@@ -551,15 +547,13 @@ TEST_CASE("udho manifold composite stream no switching", "[manifold][stream][buf
     SECTION("composite stream - multiple finish calls are idempotent") {
         multithreaded_io<4> mio(io);
 
-        server.connect(client);
-
         int callback_count = 0;
-        udho::net::basic_ostream<stream_type> ostream(server,
-            [&](boost::system::error_code ec, std::size_t) {
+        udho::net::ostreams::testing ostream(connection,
+            [&](boost::system::error_code ec, std::size_t, bool) {
                 callback_count++;
                 CHECK_FALSE(ec);
             },
-            [&](udho::net::test_ostream& s){
+            [&](udho::net::ostreams::testing& s){
                 s.finish();
             }
         );
@@ -579,15 +573,13 @@ TEST_CASE("udho manifold composite stream no switching", "[manifold][stream][buf
     SECTION("composite stream with chunked encoding - only buffered") {
         multithreaded_io<4> mio(io);
 
-        server.connect(client);
-
         bool completed = false;
-        udho::net::basic_ostream<stream_type> ostream(server,
-            [&](boost::system::error_code ec, std::size_t) {
+        udho::net::ostreams::testing ostream(connection,
+            [&](boost::system::error_code ec, std::size_t, bool) {
                 completed = true;
                 CHECK_FALSE(ec);
             },
-            [&](udho::net::test_ostream& s){
+            [&](udho::net::ostreams::testing& s){
                 s.finish();
             }
         );
@@ -608,22 +600,22 @@ TEST_CASE("udho manifold composite stream no switching", "[manifold][stream][buf
 
 TEST_CASE("udho manifold composite stream switching", "[manifold][stream][buffered][queued]") {
     boost::asio::io_context io;
-    stream_type stream_in(io);
-    stream_type stream_out(io);
+    udho::net::channels::testing channel;
+    udho::net::connections::testing connection(io, channel);
+    auto& stream_out = connection.out();
 
     SECTION("happy path") {
         io.restart();
 
-        stream_in.connect(stream_out);
         bool is_completed = false;
-        udho::net::basic_ostream<stream_type> ostream(stream_in,
-           [&](boost::system::error_code ec, std::size_t bytes_written) {
+        udho::net::ostreams::testing ostream(connection,
+           [&](boost::system::error_code ec, std::size_t bytes_written, bool) {
                is_completed = true;
                // std::cout << "bytes_written " << bytes_written << std::endl;
                INFO("error: " << ec.message());
                CHECK_FALSE(ec);
            },
-           [&](udho::net::test_ostream& s){
+           [&](udho::net::ostreams::testing& s){
                s.finish();
            }
         );
@@ -658,19 +650,59 @@ TEST_CASE("udho manifold composite stream switching", "[manifold][stream][buffer
         // std::cout << "output: " << client.str() << std::endl;
     }
 
+    SECTION("owned rvalue survives the buffered-to-queued transition") {
+        bool completed = false;
+        udho::net::ostreams::testing ostream(connection,
+            [&](boost::system::error_code ec, std::size_t, bool) {
+                completed = true;
+                CHECK_FALSE(ec);
+            },
+            [&](udho::net::ostreams::testing& s) {
+                s.finish();
+            }
+        );
+
+        const std::string expected =
+            "{\"type\":\"start\",\"padding\":\"" + std::string(160, 'x') + "\"}\n";
+
+        ostream.prepare();
+        ostream.disable_buffering();
+        ostream.write(std::string(expected));
+        ostream.finish();
+
+        // Drain the initial strand batch, but leave the queued stream paused
+        // behind the asynchronous header write. The temporary passed to write()
+        // has been destroyed by this point, so the queue must own its bytes.
+        REQUIRE(io.poll_one() == 1);
+        REQUIRE_FALSE(completed);
+
+        // Encourage the allocator to reuse and overwrite the temporary's block.
+        std::vector<std::string> clobber;
+        clobber.reserve(4096);
+        for(std::size_t i = 0; i < 4096; ++i) {
+            clobber.emplace_back(expected.size(), '#');
+        }
+
+        if(io.stopped()) {
+            io.restart();
+        }
+        io.run();
+
+        CHECK(completed);
+        CHECK(stream_out.str().find(expected) != std::string::npos);
+    }
+
     SECTION("composite stream - empty writes") {
         multithreaded_io<1> mio(io);
 
-        stream_in.connect(stream_out);
-
         bool completed = false;
-        udho::net::basic_ostream<stream_type> ostream(stream_in,
-           [&](boost::system::error_code ec, std::size_t bytes_written) {
+        udho::net::ostreams::testing ostream(connection,
+           [&](boost::system::error_code ec, std::size_t bytes_written, bool) {
                 completed = true;
                 CHECK_FALSE(ec);
                 CHECK(bytes_written == 52);
            },
-           [&](udho::net::test_ostream& s){
+           [&](udho::net::ostreams::testing& s){
                s.finish();
            }
         );
@@ -702,19 +734,17 @@ TEST_CASE("udho manifold composite stream switching", "[manifold][stream][buffer
     SECTION("composite stream - large writes that exceed typical buffer") {
         multithreaded_io<4> mio(io);
 
-        stream_in.connect(stream_out);
-
         const std::size_t large_size = 1024 * 1024; // 1MB
         std::string large_data(large_size, 'X');
 
         bool completed = false;
-        udho::net::basic_ostream<stream_type> ostream(stream_in,
-            [&](boost::system::error_code ec, std::size_t bytes) {
+        udho::net::ostreams::testing ostream(connection,
+            [&](boost::system::error_code ec, std::size_t bytes, bool) {
                 completed = true;
                 CHECK_FALSE(ec);
                 CHECK(bytes > large_size);
             },
-            [&](udho::net::test_ostream& s){
+            [&](udho::net::ostreams::testing& s){
                 s.finish();
             }
         );
@@ -734,18 +764,16 @@ TEST_CASE("udho manifold composite stream switching", "[manifold][stream][buffer
     SECTION("composite stream - concurrent writes from multiple threads") {
         multithreaded_io<4> mio(io);
 
-        stream_in.connect(stream_out);
-
         std::atomic<int> write_count{0};
         std::atomic<int> callback_count{0};
         const int total_writes = 100;
 
-        udho::net::basic_ostream<stream_type> ostream(stream_in,
-            [&](boost::system::error_code ec, std::size_t) {
+        udho::net::ostreams::testing ostream(connection,
+            [&](boost::system::error_code ec, std::size_t, bool) {
                 callback_count++;
                 CHECK_FALSE(ec);
             },
-            [&](udho::net::test_ostream& s){
+            [&](udho::net::ostreams::testing& s){
                 s.finish();
             }
         );
@@ -777,15 +805,13 @@ TEST_CASE("udho manifold composite stream switching", "[manifold][stream][buffer
     SECTION("composite stream - rapid disable_buffering calls") {
         multithreaded_io<4> mio(io);
 
-        stream_in.connect(stream_out);
-
         bool completed = false;
-        udho::net::basic_ostream<stream_type> ostream(stream_in,
-            [&](boost::system::error_code ec, std::size_t) {
+        udho::net::ostreams::testing ostream(connection,
+            [&](boost::system::error_code ec, std::size_t, bool) {
                 completed = true;
                 CHECK_FALSE(ec);
             },
-            [&](udho::net::test_ostream& s){
+            [&](udho::net::ostreams::testing& s){
                 s.finish();
             }
         );
@@ -808,17 +834,15 @@ TEST_CASE("udho manifold composite stream switching", "[manifold][stream][buffer
     SECTION("composite stream with chunked encoding - buffered then queued") {
         multithreaded_io<4> mio(io);
 
-        stream_in.connect(stream_out);
-
         bool completed = false;
-        udho::net::basic_ostream<stream_type> ostream(stream_in,
-        [&](boost::system::error_code ec, std::size_t bytes) {
+        udho::net::ostreams::testing ostream(connection,
+        [&](boost::system::error_code ec, std::size_t bytes, bool) {
                 completed = true;
                 CHECK_FALSE(ec);
                 // Calculate expected bytes: headers + chunked data + terminal chunk
                 CHECK(bytes > 0);
             },
-            [&](udho::net::test_ostream& s){
+            [&](udho::net::ostreams::testing& s){
                 s.finish();
             }
         );
@@ -846,15 +870,13 @@ TEST_CASE("udho manifold composite stream switching", "[manifold][stream][buffer
     SECTION("composite stream - mixed write types (string, string_view, char*)") {
         multithreaded_io<4> mio(io);
 
-        stream_in.connect(stream_out);
-
         bool completed = false;
-        udho::net::basic_ostream<stream_type> ostream(stream_in,
-            [&](boost::system::error_code ec, std::size_t) {
+        udho::net::ostreams::testing ostream(connection,
+            [&](boost::system::error_code ec, std::size_t, bool) {
                 completed = true;
                 CHECK_FALSE(ec);
             },
-            [&](udho::net::test_ostream& s){
+            [&](udho::net::ostreams::testing& s){
                 s.finish();
             }
         );
@@ -888,18 +910,16 @@ TEST_CASE("udho manifold composite stream switching", "[manifold][stream][buffer
     SECTION("composite stream - sequence of many small writes") {
         multithreaded_io<4> mio(io);
 
-        stream_in.connect(stream_out);
-
         const int num_writes = 1000;
         std::atomic<int> writes_done{0};
 
         bool completed = false;
-        udho::net::basic_ostream<stream_type> ostream(stream_in,
-           [&](boost::system::error_code ec, std::size_t) {
+        udho::net::ostreams::testing ostream(connection,
+           [&](boost::system::error_code ec, std::size_t, bool) {
                completed = true;
                CHECK_FALSE(ec);
            },
-           [&](udho::net::test_ostream& s){
+           [&](udho::net::ostreams::testing& s){
                s.finish();
            }
         );
@@ -927,17 +947,15 @@ TEST_CASE("udho manifold composite stream switching", "[manifold][stream][buffer
     SECTION("composite stream - stress test with mixed operations") {
         multithreaded_io<4> mio(io);
 
-        stream_in.connect(stream_out);
-
         std::atomic<int> operations_completed{0};
         const int total_operations = 50;
 
-        udho::net::basic_ostream<stream_type> ostream(stream_in,
-            [&](boost::system::error_code ec, std::size_t) {
+        udho::net::ostreams::testing ostream(connection,
+            [&](boost::system::error_code ec, std::size_t, bool) {
                 operations_completed++;
                 CHECK_FALSE(ec);
             },
-            [&](udho::net::test_ostream& s){
+            [&](udho::net::ostreams::testing& s){
                 s.finish();
             }
         );

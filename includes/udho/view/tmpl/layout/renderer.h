@@ -248,9 +248,9 @@ private:
         using proxy_type = decltype(_layout.document()[_key]);
         static_assert(std::is_same_v<proxy_type, std::decay_t<ProxyT>>);
 
-        static_assert((_store.bridges_count > 0 || udho::view::tmpl::layout::has_repr_v<data_type> || helper::is_streamable_v<data_type>), "Cannot render a view from no-bridge resource store using data neither has udho::view::tmpl::layout::repr<Data> specialization nor streamable");
+        static_assert((store_type::bridges_count > 0 || udho::view::tmpl::layout::has_repr_v<data_type> || helper::is_streamable_v<data_type>), "Cannot render a view from no-bridge resource store using data neither has udho::view::tmpl::layout::repr<Data> specialization nor streamable");
 
-        if constexpr (_store.bridges_count > 0 ) {
+        if constexpr (store_type::bridges_count > 0 ) {
             std::list<std::string> views;
             udho::view::tracking_context tcontext(_ctx, views);
             udho::view::resources::results results = _store.render(view_addr, std::forward<Data>(d), tcontext);
@@ -412,9 +412,9 @@ private:
         using proxy_type = decltype(_layout.document()[_key]);
         static_assert(std::is_same_v<proxy_type, std::decay_t<ProxyT>>);
 
-        static_assert((_store.bridges_count > 0 || udho::view::tmpl::layout::has_repr_v<data_type> || helper::is_streamable_v<data_type>), "Cannot render a view from no-bridge resource store using data neither has udho::view::tmpl::layout::repr<Data> specialization nor streamable");
+        static_assert((store_type::bridges_count > 0 || udho::view::tmpl::layout::has_repr_v<data_type> || helper::is_streamable_v<data_type>), "Cannot render a view from no-bridge resource store using data neither has udho::view::tmpl::layout::repr<Data> specialization nor streamable");
 
-        if constexpr (_store.bridges_count > 0 ) {
+        if constexpr (store_type::bridges_count > 0 ) {
             std::list<std::string> views;
             udho::view::tracking_context tcontext(_ctx, views);
             udho::view::resources::results results = _store.render(view_addr, std::forward<Data>(d), tcontext);

@@ -84,6 +84,50 @@ struct accessor<udho::www::components::request, JournalT>: basic_accessor<udho::
     }
 };
 
+namespace detail {
+
+using request_bind_facet = udho::manifold::facet<
+    udho::www::components::request,
+    udho::www::feature::request_bind
+>;
+
+/**
+ * @brief Rebinds the transport-neutral request result after its journal moves.
+ *
+ * A ready header or body entry in the destination journal is authoritative and
+ * is rebound. When an entry is absent or unevaluated, the binding's external
+ * reference is preserved.
+ */
+template <>
+struct move_fixup<request_bind_facet> {
+    template <typename JournalT>
+    static void apply(JournalT& journal) {
+        using namespace udho::www::feature;
+
+        constexpr bool has_header = JournalT::template count<header_reader>() != 0;
+        constexpr bool has_body   = JournalT::template count<body_reader>() != 0;
+
+        auto& binding = journal.template get<request_bind_facet>();
+        if(!binding.ready()) return;
+
+        const header_reader::result* header = &binding.value().header;
+        const body_reader::result* body = &binding.value().body;
+
+        if constexpr (has_header) {
+            auto& stored_header = journal.template at<header_reader>();
+            if(stored_header.ready()) header = &stored_header.value();
+        }
+        if constexpr (has_body) {
+            auto& stored_body = journal.template at<body_reader>();
+            if(stored_body.ready()) body = &stored_body.value();
+        }
+
+        binding = request_bind::result{*header, *body};
+    }
+};
+
+}
+
 }
 }
 

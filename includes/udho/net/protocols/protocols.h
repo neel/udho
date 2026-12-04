@@ -12,22 +12,22 @@ namespace protocols{
  *  @{
  */
 
-template <typename StreamT>
+template <typename ConnectionT>
 struct http{
-    using reader = h11::reader<StreamT>;
-    using writer = h11::writer<StreamT>;
+    using reader = h11::reader<ConnectionT>;
+    using writer = h11::writer<ConnectionT>;
 };
 
-template <typename StreamT>
+template <typename ConnectionT>
 struct scgi{
-    using reader = scgi_reader<StreamT>;
-    using writer = h11::writer<StreamT>;
+    using reader = scgi_reader<ConnectionT>;
+    using writer = h11::writer<ConnectionT>;
 };
 
-template <typename StreamT>
+template <typename ConnectionT>
 struct scgi2{
-    using reader = scgi_reader2<StreamT>;
-    using writer = h11::writer<StreamT>;
+    using reader = scgi_reader2<ConnectionT>;
+    using writer = h11::writer<ConnectionT>;
 };
 
 

@@ -138,15 +138,15 @@ Hello World
             // TEST asset types are enum class type{ js, css, txt, img };
 
             boost::asio::io_context io;
-            boost::beast::test::stream stream_in(io);
-            boost::beast::test::stream stream_out(io);
-            stream_in.connect(stream_out);
+            udho::net::channels::testing channel;
+            udho::net::connections::testing connection(io, channel);
+            auto& stream_out = connection.out();
 
-            udho::net::test_ostream stream(stream_in,
-               [&](boost::system::error_code ec, std::size_t) {
+    udho::net::ostreams::testing stream(connection,
+               [&](boost::system::error_code ec, std::size_t, bool) {
                    CHECK_FALSE(ec);
                },
-               [&](udho::net::test_ostream& s){
+               [&](udho::net::ostreams::testing& s){
                    s.finish();
                }
             );
@@ -325,15 +325,15 @@ Hello World
 
 
             boost::asio::io_context io;
-            boost::beast::test::stream stream_in(io);
-            boost::beast::test::stream stream_out(io);
-            stream_in.connect(stream_out);
+            udho::net::channels::testing channel;
+            udho::net::connections::testing connection(io, channel);
+            auto& stream_out = connection.out();
 
-            udho::net::test_ostream stream(stream_in,
-                [&](boost::system::error_code ec, std::size_t) {
+    udho::net::ostreams::testing stream(connection,
+                [&](boost::system::error_code ec, std::size_t, bool) {
                     CHECK_FALSE(ec);
                 },
-                [&](udho::net::test_ostream& s){
+                [&](udho::net::ostreams::testing& s){
                     s.finish();
                 }
             );

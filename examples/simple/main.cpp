@@ -1,6 +1,7 @@
 #include "urls.h"
 #include <udho/www/www.h>
 #include <udho/net/listener.h>
+#include <udho/net/supervisor.h>
 #include <udho/view/resources/resources.h>
 #include <boost/filesystem/path.hpp>
 #include "counter.h"
@@ -23,11 +24,14 @@ int main() {
 
     simple::actions::counter counter;
 
-    udho::www::http::transport transport({boost::asio::ip::tcp::v4(), 9999});
+    udho::www::http::channel channel({boost::asio::ip::tcp::v4(), 9999});
 
-    auto framework = framework_type::apply(udho::url::router(simple::urls(counter), cstore.assets()));
-    auto runtime   = framework.runtime(cstore);
-    auto listener  = udho::net::listener(io, runtime, transport);
+    auto urls       = simple::urls(counter);
+    auto router     = udho::url::router(std::move(urls), cstore.assets());
+    auto framework  = framework_type::apply(std::move(router));
+    auto runtime    = framework.runtime(cstore);
+    auto supervisor = udho::net::supervisor(io, channel, runtime);
+    auto listener   = udho::net::listener(supervisor);
 
     listener.start();
 

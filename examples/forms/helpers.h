@@ -24,8 +24,7 @@ inline bool media_type(const std::string& value, const std::string& expected) {
     return boost::iequals(boost::trim_copy(value.substr(0, value.find(';'))), expected);
 }
 
-inline void render(actions::context context, const std::string& view, const data::page& data,
-                   http::status status = http::status::ok) {
+inline void render(actions::context context, const std::string& view, const data::page& data, http::status status = http::status::ok) {
     namespace layout = udho::view::tmpl::layout;
     namespace placeholders = layout::placeholders;
 

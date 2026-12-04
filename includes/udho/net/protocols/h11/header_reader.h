@@ -24,31 +24,31 @@ namespace h11{
 /**
  * @brief Asynchronous HTTP/1.1 header reader with timeout support.
  *
- * This class reads the HTTP request headers from a stream using Boost.Beast's
+ * This class reads the HTTP request headers from a connection using Boost.Beast's
  * `http::async_read_header`. It manages the lifetime of the parser and provides
  * a timeout mechanism: if the headers are not received within the specified
- * seconds, the stream is terminated and the handler is invoked with an error.
+ * seconds, the connection is terminated and the handler is invoked with an error.
  *
- * The class holds a reference to the stream and to a buffer that will contain
+ * The class holds a reference to the connection and to a buffer that will contain
  * the header data. After a successful read, the parsed header can be obtained
  * via the handler argument (as a `http_request_type` rvalue). The internal
  * buffer is left with any data beyond the headers (i.e., beginning of the body),
  * which can later be used by a body reader.
  *
- * @tparam StreamT The stream type (e.g., `boost::asio::ip::tcp::socket`).
+ * @tparam ConnectionT The connection type udho::net::connection<TransportT>
  *                 Must satisfy the requirements of `boost::beast::async_read_header`.
  */
-template <typename StreamT>
+template <typename ConnectionT>
 struct header_reader{
     using http_request_type         = boost::beast::http::header<true, boost::beast::http::fields>;
     using http_request_parser_type  = boost::beast::http::parser<true, boost::beast::http::empty_body>;
     using opt_http_req_parser_type  = std::optional<http_request_parser_type>;
-    using stream_type               = StreamT;
+    using connection_type           = ConnectionT;
     using timer_type                = boost::asio::steady_timer;
 
     /**
      * @brief Construct a header reader.
-     * @param stream The underlying stream (must outlive the reader).
+     * @param connection The underlying connection (must outlive the reader).
      * @param buffer A `flat_buffer` that will receive the header data.
      *               The buffer is passed by reference and must remain valid
      *               until the operation completes.
@@ -57,8 +57,8 @@ struct header_reader{
      *       `async_read_header` will append to it. After completion, the buffer
      *       holds the complete headers plus any extra bytes (body prefix).
      */
-    header_reader(stream_type& stream, boost::beast::flat_buffer& buffer)
-        : _stream(stream), _buffer(buffer), _finished(false), _timer(_stream.get_executor()) {}
+    header_reader(connection_type& connection, boost::beast::flat_buffer& buffer)
+        : _connection(connection), _buffer(buffer), _finished(false), _timer(_connection.get_executor()) {}
 
     /**
      * @brief Start reading the HTTP headers.
@@ -82,7 +82,7 @@ struct header_reader{
 
         assert(_parser.has_value());
         start_timer(seconds);
-        boost::beast::http::async_read_header(_stream, _buffer, parser(),
+        boost::beast::http::async_read_header(_connection, _buffer, parser(),
             [this, handler = std::move(handler)] (boost::system::error_code ec, std::size_t bytes_transferred) mutable {
                 assert(_parser.has_value());
                 finished(std::move(handler), ec, bytes_transferred);
@@ -118,7 +118,7 @@ private:
 
     /// Timeout handler: forcibly terminates the stream.
     void _timeout(){
-        udho::utils::misc::detail::stream_termination<StreamT>::apply(_stream);
+        _connection.abort();
     }
 
 private:
@@ -127,7 +127,7 @@ private:
      * @brief Completion handler for the asynchronous read.
      * @param handler           User‑provided handler.
      * @param ec                Result of the read operation.
-     * @param bytes_transferred Number of bytes consumed from the stream.
+     * @param bytes_transferred Number of bytes consumed from the connection.
      *
      * On success, extracts the parsed header from the parser and moves it into
      * `_request`. The user handler is then invoked. The timer is cancelled
@@ -148,7 +148,7 @@ private:
 
 private:
     http_request_type                   _request; // gets moved in finished
-    stream_type&                        _stream;
+    connection_type&                    _connection;
     boost::beast::flat_buffer&          _buffer;
     opt_http_req_parser_type            _parser;
     bool                                _finished;

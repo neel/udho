@@ -4,304 +4,197 @@
 #include <type_traits>
 #include <utility>
 #include <boost/asio/bind_executor.hpp>
-#include <boost/asio/dispatch.hpp>
 #include <boost/asio/io_context.hpp>
 #include <boost/asio/post.hpp>
 #include <boost/asio/strand.hpp>
+#include <boost/system/error_code.hpp>
 #include <udho/logging/macros.h>
-#include <udho/manifold/flow.h>
-#include <udho/manifold/fwd.h>
-#include <udho/manifold/terminal.h>
-#include <udho/net/channel.h>
 #include <udho/net/detail.h>
 #include <udho/net/fwd.h>
-#include <udho/utils/misc.h>
+#include <udho/net/transport.h>
 
 namespace udho{
 namespace net{
 
-/** @addtogroup DoxyG_net
- *  @{
- */
-
-namespace detail{
-
 /**
- * @brief Common asynchronous accept loop for concrete listener policies.
- * @tparam DerivedT CRTP listener implementing on_accept().
- * @tparam RuntimeT Runtime that owns and creates flows.
- * @tparam SocketT Socket produced by the acceptor.
- * @tparam StreamT Stream transferred to the runtime.
+ * @brief Socket-only accepting front end for a connection supervisor.
+ *
+ * The listener owns only its endpoint, acceptor, and serialized accept-loop
+ * state. Successfully accepted sockets are moved across the supervisor's
+ * asynchronous adoption boundary; channel opening, connection construction,
+ * storage, and runtime spawning remain supervisor responsibilities.
+ * Its strand is distinct from the supervisor strand, although both use the
+ * supervisor's borrowed I/O context.
+ *
+ * @note The listener must outlive its posted stop and all queued accept-loop
+ *       handlers. Coordinated shutdown/draining is not implemented yet.
+ * @note Moving a listener is supported only before start(); queued handlers
+ *       retain the address at which the listener was started.
+ *
+ * @tparam SupervisorT Supervisor exposing transport/socket aliases and supervise().
+ * @tparam TransportT Transport accepted by this listener.
  */
-template <typename DerivedT, typename RuntimeT, typename SocketT, typename StreamT>
-struct basic_listener: private wire_traits<typename SocketT::protocol_type>{
-    using derived_type   = DerivedT;
-    using runtime_type   = RuntimeT;
-    using socket_type    = SocketT;
-    using stream_type    = StreamT;
-    using wire_type      = typename socket_type::protocol_type;
-    using wire_types     = detail::wire_types<wire_type>;
-    using traits_type    = detail::wire_traits<wire_type>;
-    using acceptor_type  = typename wire_types::acceptor_type;
-    using endpoint_type  = typename wire_types::endpoint_type;
-    using executor_type  = typename socket_type::executor_type;
-    using strand_type    = boost::asio::strand<executor_type>;
-    using flow_type      = typename runtime_type::flow_type;
-    using socket_id_type = udho::utils::misc::portable_socket_id;
-
-    static_assert(std::is_same<socket_type, typename wire_types::socket_type>::value, "Listener socket must match the socket produced by the acceptor");
-    static_assert(std::is_same<typename runtime_type::stream_type, stream_type>::value, "Listener stream must match runtime stream");
-
+template <typename SupervisorT, typename TransportT>
+class basic_listener: private detail::wire_traits<typename SupervisorT::socket_type::protocol_type>{
 public:
-    /** @brief Start listening for connections. */
+    using supervisor_type = SupervisorT;
+    using transport_type  = TransportT;
+    using channel_type    = typename supervisor_type::channel_type;
+    using socket_type     = typename supervisor_type::socket_type;
+    using wire_type       = typename socket_type::protocol_type;
+    using wire_types      = detail::wire_types<wire_type>;
+    using traits_type     = detail::wire_traits<wire_type>;
+    using acceptor_type   = typename wire_types::acceptor_type;
+    using endpoint_type   = typename channel_type::endpoint_type;
+    using executor_type   = typename socket_type::executor_type;
+    using strand_type     = boost::asio::strand<executor_type>;
+
+    static_assert(std::is_same<transport_type, typename supervisor_type::transport_type>::value, "Listener and supervisor transports must match");
+    static_assert(std::is_same<socket_type, typename wire_types::socket_type>::value, "Listener socket must match the socket produced by the acceptor");
+
+    basic_listener(supervisor_type& supervisor): _strand(supervisor.io().get_executor()), _supervisor(supervisor), _endpoint(supervisor.channel().endpoint()), _acceptor(supervisor.io().get_executor()), _running(false) {}
+
+    basic_listener(const basic_listener&) = delete;
+    basic_listener& operator=(const basic_listener&) = delete;
+    basic_listener(basic_listener&&) = default;
+    basic_listener& operator=(basic_listener&&) = delete;
+
+    /** @brief Open, bind, and begin the asynchronous accept loop. */
     void start() {
-        start([](boost::system::error_code error){
-            // TODO Log error if any
-        });
+        start([](boost::system::error_code){});                                                    // Need to do something. At least Log Error. Suggest what else.
     }
 
-    /**
-     * @brief Start listening and report the setup result.
-     * @param f Function invoked with the setup error code.
-     */
-    template <typename Function>
-    void start(Function&& f) {
-        boost::asio::post(_strand, [this, f = std::move(f)] {
-            if (_running) return;
+    template <typename FunctionT>
+    void start(FunctionT&& function) {
+        boost::asio::post(_strand, [this, function = std::forward<FunctionT>(function)]() mutable {
+            if(_running) return;
             _running = true;
 
             boost::system::error_code error;
             _acceptor.open(_endpoint.protocol(), error);
-            if (error) {
+            if(!error) error = traits_type::prepare(_acceptor, _endpoint);                          // May go through transport which may use traits_type::prepare() internally
+            if(!error) _acceptor.bind(_endpoint, error);
+            if(!error) _acceptor.listen(boost::asio::socket_base::max_listen_connections, error);
+
+            if(error) {
                 _running = false;
-                f(error);
+                boost::system::error_code ignored = traits_type::cancel(_acceptor);                 // May go through transport which may use traits_type::cancel() internally
+                (void)ignored;
+                function(error);
                 return;
             }
 
-            error = traits_type::prepare(_acceptor, _endpoint);
-            if (error) {
-                _running = false;
-                f(error);
-                return;
-            }
-
-            _acceptor.bind(_endpoint, error);
-            if (error) {
-                _running = false;
-                f(error);
-                return;
-            }
-
-            _acceptor.listen(boost::asio::socket_base::max_listen_connections, error);
-            if (error) {
-                _running = false;
-                f(error);
-                return;
-            }
-
-            f(error);
-
+            function(error);
             UDHO_LOG_INFO("udho::net::listener", "started");
             accept();
         });
     }
 
-    /** @brief Stop accepting connections and stop the runtime. */
-    void stop() {
-        boost::asio::post(_strand, [this] {
-            if (!_running) return;
+    /** @brief Stop accepting new sockets without stopping the supervisor. */
+    void stop(bool abort = false) {
+        boost::asio::post(_strand, [this, abort] {
+            if(!_running) return;
             _running = false;
+            boost::system::error_code error = traits_type::cancel(_acceptor);                       // May go through transport which may use traits_type::cancel() internally
+            (void)error;
+            UDHO_LOG_INFO("udho::net::listener", "stopping");
 
-            boost::system::error_code error = traits_type::cancel(_acceptor);
-            _runtime.stop();
-
-            namespace p = udho::logging::params;
-            UDHO_LOG_INFO("udho::net::listener", "stopped");
+            _supervisor.stop(abort);
         });
     }
 
-protected:
-    /**
-     * @brief Construct the common listener state and take ownership of its endpoint.
-     * @param io I/O context used for asynchronous operations.
-     * @param runtime Runtime that owns accepted flows.
-     * @param endpoint Endpoint on which to listen.
-     */
-    basic_listener(boost::asio::io_context& io, runtime_type& runtime, endpoint_type&& endpoint): _strand(io.get_executor()), _runtime(runtime), _endpoint(std::move(endpoint)), _acceptor(io.get_executor()), _running(false) {}
-
-    runtime_type& runtime() { return _runtime; }
-    strand_type& strand() { return _strand; }
-    bool running() const { return _running; }
-
-    /**
-     * @brief Transfer an opened stream to the runtime and start its flow.
-     * @param stream Ready application stream.
-     * @param socket_id Portable identifier captured before transforming the socket.
-     */
-    void start_flow(stream_type&& stream, socket_id_type socket_id) {
-        flow_type& flow = _runtime.spawn(std::move(stream));
-
-        namespace p = udho::logging::params;
-        UDHO_LOG_INFO("udho::net::listener", "Accepted incoming connection", p::flow_id(flow.id()), p::socket_id(socket_id));
-
-        flow.start(); // flows are owned by runtime
-    }
-
 private:
-    derived_type& derived() { return static_cast<derived_type&>(*this); }
-
-    /** @brief Begin the next asynchronous accept operation. */
     void accept() {
         if(!_running) return;
-        _acceptor.async_accept(
-            boost::asio::bind_executor(_strand, [this](boost::system::error_code error, socket_type socket) {
-                if (!_running) return;
-                accept();
-                derived().on_accept(error, std::move(socket));
-            })
-        );
+        _acceptor.async_accept(boost::asio::bind_executor(_strand, [this](boost::system::error_code error, socket_type socket) mutable {
+            if(!_running) return;
+
+            accept();
+
+            if(error) {
+                UDHO_LOG_ERROR("udho::net::listener", "Failed to accept with error " + error.message());
+                return;
+            }
+
+            _supervisor.supervise(std::move(socket));
+        }));
     }
 
 private:
-    strand_type   _strand;
-    runtime_type& _runtime;
-    endpoint_type _endpoint;
-    acceptor_type _acceptor;
-    bool          _running;
+    strand_type     _strand;
+    supervisor_type& _supervisor;
+    endpoint_type   _endpoint;
+    acceptor_type   _acceptor;
+    bool            _running;
 };
 
-}
-
 /**
- * @brief Asynchronously accepts sockets, opens transport channels, and starts flows.
- * @tparam TransportT Connection transport type.
- * @tparam RuntimeT Runtime that owns and creates flows.
+ * @brief Injection listener for Beast test streams.
+ *
+ * No endpoint or acceptor exists for transports::testing. submit() models a
+ * successful acceptance and transfers the caller-created stream through the
+ * same distinct listener/supervisor strand boundary as a network listener.
+ * The object must outlive its queued handlers and may be moved only before
+ * start(), as in the network specialization.
  */
-template <typename TransportT, typename RuntimeT>
-struct basic_listener: detail::basic_listener<basic_listener<TransportT, RuntimeT>, RuntimeT, typename TransportT::socket_type, typename TransportT::stream_type>{
-    using transport_type = TransportT;
-    using runtime_type   = RuntimeT;
-    using socket_type    = typename transport_type::socket_type;
-    using stream_type    = typename transport_type::stream_type;
-    using channel_type   = udho::net::channel<transport_type>;
-    using base_type      = detail::basic_listener<basic_listener<transport_type, runtime_type>, runtime_type, socket_type, stream_type>;
-    using endpoint_type  = typename base_type::endpoint_type;
-    using socket_id_type = typename base_type::socket_id_type;
-
+template <typename SupervisorT>
+class basic_listener<SupervisorT, transports::testing>{
 public:
-    /**
-     * @brief Construct a listener for a configured channel.
-     * @param io I/O context used for asynchronous operations.
-     * @param runtime Runtime that owns accepted flows.
-     * @param channel Channel containing the listening endpoint and opening state.
-     */
-    basic_listener(boost::asio::io_context& io, runtime_type& runtime, channel_type& channel): base_type(io, runtime, endpoint_type(channel.endpoint())), _channel(channel) {}
+    using supervisor_type = SupervisorT;
+    using transport_type  = transports::testing;
+    using socket_type     = typename supervisor_type::socket_type;
+    using executor_type   = typename supervisor_type::executor_type;
+    using strand_type     = boost::asio::strand<executor_type>;
 
-private:
-    friend base_type;
+    basic_listener(supervisor_type& supervisor): _strand(supervisor.io().get_executor()), _supervisor(supervisor), _running(false) {}
 
-    /**
-     * @brief Open a channel for an accepted connection.
-     * @param error Result of the accept operation.
-     * @param socket Accepted socket.
-     */
-    void on_accept(boost::system::error_code error, socket_type&& socket) {
-        if(error) {
-            UDHO_LOG_ERROR("udho::net::listener", "Failed to accept with error " + error.message());
-        } else {
-            socket_id_type socket_id = udho::utils::misc::native_handle(socket);
-            _channel.async_open(std::move(socket), boost::asio::bind_executor(this->strand(),
-                [this, socket_id](boost::system::error_code error, stream_type stream) mutable {
-                    on_open(error, std::move(stream), socket_id);
-                }
-            ));
-        }
+    basic_listener(const basic_listener&) = delete;
+    basic_listener& operator=(const basic_listener&) = delete;
+    basic_listener(basic_listener&&) = default;
+    basic_listener& operator=(basic_listener&&) = delete;
+
+    void start() { start([](boost::system::error_code){}); }
+
+    template <typename FunctionT>
+    void start(FunctionT&& function) {
+        boost::asio::post(_strand, [this, function = std::forward<FunctionT>(function)]() mutable {
+            if(_running) return;
+            _running = true;
+            function(boost::system::error_code{});
+        });
     }
 
-    /**
-     * @brief Start a flow for an opened channel.
-     * @param error Result of opening the channel.
-     * @param stream Opened stream.
-     * @param socket_id Portable identifier of the accepted socket.
-     */
-    void on_open(boost::system::error_code error, stream_type&& stream, socket_id_type socket_id) {
-        if(error) {
-            UDHO_LOG_ERROR("udho::net::listener", "Failed to open channel with error " + error.message());
-            _channel.abort(stream);
-            return;
-        }
+    void stop(bool abort = false) {
+        boost::asio::post(_strand, [this, abort] { 
+            _running = false;
+            _supervisor.stop(abort);
+        });
+    }
 
-        if(!this->running()) {
-            _channel.abort(stream);
-            return;
-        }
-
-        base_type::start_flow(std::move(stream), socket_id);
+    void submit(socket_type&& socket) {
+        boost::asio::post(_strand, [this, socket = std::move(socket)]() mutable {
+            if(!_running) return;
+            _supervisor.supervise(std::move(socket));
+        });
     }
 
 private:
-    channel_type& _channel;
+    strand_type      _strand;
+    supervisor_type& _supervisor;
+    bool             _running;
 };
 
-/** @brief Empty specialization for stream-based test runtimes. */
-template <typename RuntimeT>
-struct basic_listener<transports::testing, RuntimeT>{};
-
-/**
- * @brief Endpoint-based listener that passes accepted sockets directly to a runtime.
- * @tparam RuntimeT Runtime that owns and creates flows.
- * @tparam SocketT Socket produced by the acceptor and consumed by the runtime.
- */
-template <typename RuntimeT, typename SocketT>
-struct basic_plain_listener: detail::basic_listener<basic_plain_listener<RuntimeT, SocketT>, RuntimeT, SocketT, SocketT>{
-    using runtime_type   = RuntimeT;
-    using socket_type    = SocketT;
-    using base_type      = detail::basic_listener<basic_plain_listener<runtime_type, socket_type>, runtime_type, socket_type, socket_type>;
-    using endpoint_type  = typename base_type::endpoint_type;
-    using socket_id_type = typename base_type::socket_id_type;
-
-public:
-    basic_plain_listener(boost::asio::io_context& io, runtime_type& runtime, endpoint_type&& endpoint): base_type(io, runtime, std::move(endpoint)) {}
-
-private:
-    friend base_type;
-
-    void on_accept(boost::system::error_code error, socket_type&& socket) {
-        if(error) {
-            UDHO_LOG_ERROR("udho::net::plain_listener", "Failed to accept with error " + error.message());
-            return;
-        }
-
-        socket_id_type socket_id = udho::utils::misc::native_handle(socket);
-        base_type::start_flow(std::move(socket), socket_id);
-    }
-};
-
-/**
- * @brief Create a listener for a runtime and configured channel.
- * @param io I/O context used for asynchronous operations.
- * @param runtime Runtime that owns accepted flows.
- * @param channel Channel containing the listening endpoint and opening state.
- * @return Listener configured for the supplied channel.
- */
-template <typename TransportT, typename RuntimeT>
-basic_listener<TransportT, RuntimeT> listener(boost::asio::io_context& io, RuntimeT& runtime, channel<TransportT>& channel) {
-    return basic_listener<TransportT, RuntimeT>(io, runtime, channel);
+/** @brief Construct a socket-only listener using its supervisor's I/O context. */
+template <typename SupervisorT>
+basic_listener<SupervisorT> listener(SupervisorT& supervisor) {
+    return basic_listener<SupervisorT>(supervisor);
 }
 
-/**
- * @brief Create an endpoint-based pass-through listener for a runtime.
- * @param io I/O context used for asynchronous operations.
- * @param runtime Runtime that owns accepted flows.
- * @param endpoint Endpoint on which to listen.
- * @return Listener that transfers accepted sockets directly to the runtime.
- */
-template <typename RuntimeT>
-basic_plain_listener<RuntimeT> plain_listener(boost::asio::io_context& io, RuntimeT& runtime, typename basic_plain_listener<RuntimeT>::endpoint_type&& endpoint) {
-    return basic_plain_listener<RuntimeT>(io, runtime, std::move(endpoint));
-}
-
-/** @} */
+/** @brief Convenience overload matching the public listener factory spelling. */
+// template <typename SupervisorT>
+// basic_listener<SupervisorT> listener(SupervisorT& supervisor) {
+//     return basic_listener<SupervisorT>(supervisor);
+// }
 
 }
 }
